@@ -29,10 +29,21 @@ const normalizeTr = (text = '') =>
     .replace(/ç/g, 'c');
 
 const getMemberExpectedPassword = (fullName = '') => {
-  const cleanName = fullName.trim();
-  const firstWord = cleanName.split(/\s+/)[0] || cleanName;
-  const sourceForPrefix = firstWord.length >= 5 ? firstWord : cleanName.replace(/\s+/g, '');
-  return normalizeTr(sourceForPrefix).slice(0, 5);
+  const parts = fullName
+    .trim()
+    .split(/\s+/)
+    .map((p) => normalizeTr(p).replace(/[^a-z0-9]/g, ''))
+    .filter(Boolean);
+
+  if (parts.length === 0) return '';
+
+  const firstName = parts[0];
+  if (firstName.length >= 5) {
+    return firstName.slice(0, 5);
+  }
+
+  const remainingParts = parts.slice(1).join('');
+  return (firstName + remainingParts).slice(0, 5);
 };
 
 const INITIAL_VEHICLES = [
@@ -128,13 +139,13 @@ export default function App() {
 
     if (resolvedRole === 'admin') {
       if (enteredPass !== ADMIN_PASSWORD) {
-        showToast('Admin şifresi hatalı.', 'error');
+        showToast('Giriş şifresi hatalı.', 'error');
         return;
       }
     } else {
       const expectedMemberPass = getMemberExpectedPassword(resolvedName);
       if (normalizeTr(enteredPass) !== expectedMemberPass) {
-        showToast('Personel şifresi hatalı (adın ilk 5 harfi olmalıdır).', 'error');
+        showToast('Giriş şifresi hatalı.', 'error');
         return;
       }
     }
@@ -312,8 +323,8 @@ export default function App() {
   const handleJoinSeat = async (res) => {
     const vehicle = vehicles.find((v) => v.id === res.vehicle_id);
     const capacity = Number(vehicle?.capacity) || DEFAULT_CAPACITY;
-    const occupied = getOccupiedSeats(res.vehicle_id, res.start_time, res.end_time);
-    if (occupied >= capacity) {
+    const currentUsed = Number(res.seats_used) || 1;
+    if (currentUsed >= capacity) {
       showToast('Bu seferde boş koltuk kalmadı.', 'error');
       return;
     }
@@ -324,12 +335,12 @@ export default function App() {
       suggestedName
     );
     if (enteredName === null || !enteredName.trim()) {
-      showToast('Koltuk alımı iptal edildi: isim girilmedi.', 'error');
+      showToast('Koltuk alımı iptal edildi.', 'error');
       return;
     }
 
     const driverName = enteredName.trim();
-    const newSeats = (Number(res.seats_used) || 1) + 1;
+    const newSeats = Math.min(capacity, currentUsed + 1);
     const existingNames = (res.member_name || '')
       .split(',')
       .map((s) => normalizeTr(s));
@@ -339,20 +350,27 @@ export default function App() {
 
     try {
       if (cloudMode) {
-        const { error } = await supabase
+        let { error } = await supabase
           .from('reservations')
           .update({ member_name: updatedNames, seats_used: newSeats })
           .eq('id', res.id);
-        if (error) throw error;
+
+        if (error) {
+          const retry = await supabase
+            .from('reservations')
+            .update({ member_name: updatedNames })
+            .eq('id', res.id);
+          if (retry.error) throw retry.error;
+        }
       }
       const updated = reservations.map((item) =>
         item.id === res.id ? { ...item, member_name: updatedNames, seats_used: newSeats } : item
       );
       setReservations(updated);
       if (!cloudMode) localStorage.setItem('filo_reservations', JSON.stringify(updated));
-      showToast(`${driverName} boş koltuğa eklendi (${capacity - (occupied + 1)} boş koltuk kaldı).`);
+      showToast(`${driverName} boş koltuğa eklendi (${capacity - newSeats} boş koltuk kaldı).`);
     } catch (err) {
-      showToast('Koltuğa katılım güncellenemedi: ' + err.message, 'error');
+      showToast('Koltuğa katılım güncellenemedi: ' + (err?.message || JSON.stringify(err)), 'error');
     }
   };
 
@@ -665,7 +683,7 @@ export default function App() {
               <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
                 <input
                   type="text"
-                  placeholder="Kullanıcı adı (Ad Soyad)..."
+                  placeholder="Ad Soyad"
                   value={loginNameInput}
                   onChange={(e) => setLoginNameInput(e.target.value)}
                   onKeyDown={(e) => {
@@ -678,7 +696,7 @@ export default function App() {
                 />
                 <input
                   type="password"
-                  placeholder="Şifre (Admin: Ankara90!, Diğer: ilk 5 harf)"
+                  placeholder="Şifre"
                   value={loginPasswordInput}
                   onChange={(e) => setLoginPasswordInput(e.target.value)}
                   onKeyDown={(e) => {
