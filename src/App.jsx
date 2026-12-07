@@ -53,7 +53,7 @@ export default function App() {
 
   const showToast = (msg, type = 'success') => {
     setToast({ msg, type });
-    setTimeout(() => setToast(null), 3200);
+    setTimeout(() => setToast(null), 4000);
   };
 
   const loadAllData = async () => {
@@ -67,6 +67,9 @@ export default function App() {
       ]);
 
       if (vRes.error) throw vRes.error;
+      if (mRes.error) throw mRes.error;
+      if (rRes.error) throw rRes.error;
+      if (kRes.error) throw kRes.error;
 
       const loadedVehicles = (vRes.data || []).map((v) => ({
         ...v,
@@ -89,6 +92,7 @@ export default function App() {
       }
     } catch (err) {
       setCloudMode(false);
+      showToast('Supabase hatası: ' + (err?.message || JSON.stringify(err)), 'error');
       const localV = JSON.parse(localStorage.getItem('filo_vehicles') || 'null') || INITIAL_VEHICLES;
       const localM = JSON.parse(localStorage.getItem('filo_members') || '[]');
       const localR = JSON.parse(localStorage.getItem('filo_reservations') || '[]');
@@ -340,6 +344,21 @@ export default function App() {
     }
     setNewVehicle({ plate: '', model: '', current_km: '', capacity: 4 });
     showToast('Yeni araç eklendi.');
+  };
+
+  const handleDeleteVehicle = async (id) => {
+    try {
+      if (cloudMode) {
+        const { error } = await supabase.from('vehicles').delete().eq('id', id);
+        if (error) throw error;
+      }
+      const updated = vehicles.filter((v) => v.id !== id);
+      setVehicles(updated);
+      if (!cloudMode) localStorage.setItem('filo_vehicles', JSON.stringify(updated));
+      showToast('Araç silindi.');
+    } catch (err) {
+      showToast('Araç silme hatası: ' + err.message, 'error');
+    }
   };
 
   if (loading) {
@@ -852,7 +871,7 @@ export default function App() {
               {vehicles.map((v) => (
                 <div
                   key={v.id}
-                  className="bg-white rounded-2xl p-4 border border-slate-200 flex items-center justify-between"
+                  className="bg-white rounded-2xl p-4 border border-slate-200 flex items-center justify-between gap-3"
                 >
                   <div>
                     <h3 className="font-bold text-slate-900">
@@ -862,9 +881,19 @@ export default function App() {
                       Güncel KM: {v.current_km} km • Kapasite: {v.capacity || 4} Kişi
                     </p>
                   </div>
-                  <span className="text-xs font-bold px-2.5 py-1 rounded-full bg-indigo-50 text-indigo-700">
-                    {v.capacity || 4} Koltuk
-                  </span>
+                  <div className="flex items-center gap-2">
+                    <span className="text-xs font-bold px-2.5 py-1 rounded-full bg-indigo-50 text-indigo-700">
+                      {v.capacity || 4} Koltuk
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => handleDeleteVehicle(v.id)}
+                      className="text-slate-400 hover:text-rose-600 p-1.5 rounded-lg"
+                      title="Aracı Sil"
+                    >
+                      <Trash2 className="w-4 h-4" />
+                    </button>
+                  </div>
                 </div>
               ))}
             </div>
