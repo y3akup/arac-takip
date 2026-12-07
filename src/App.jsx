@@ -298,6 +298,43 @@ export default function App() {
     setNewMember({ full_name: '', unit: '' });
     showToast('Ekip üyesi eklendi.');
   };
+const handleUpdateMember = async (id, currentName, currentUnit) => {
+  const updatedName = window.prompt('Yeni Ad Soyad:', currentName);
+  if (updatedName === null || !updatedName.trim()) return;
+  const updatedUnit = window.prompt('Yeni Birim / Görev:', currentUnit || '');
+  if (updatedUnit === null) return;
+
+  try {
+    const cleanName = updatedName.trim();
+    const cleanUnit = updatedUnit.trim();
+    if (cloudMode) {
+      const { error } = await supabase
+        .from('team_members')
+        .update({ full_name: cleanName, unit: cleanUnit })
+        .eq('id', id);
+      if (error) throw error;
+    }
+    setMembers((prev) =>
+      prev.map((m) => (m.id === id ? { ...m, full_name: cleanName, unit: cleanUnit } : m))
+    );
+    showToast('Ekip üyesi güncellendi.');
+  } catch (err) {
+    showToast('Güncelleme hatası: ' + err.message, 'error');
+  }
+};
+
+const handleDeleteMember = async (id) => {
+  try {
+    if (cloudMode) {
+      const { error } = await supabase.from('team_members').delete().eq('id', id);
+      if (error) throw error;
+    }
+    setMembers((prev) => prev.filter((m) => m.id !== id));
+    showToast('Ekip üyesi silindi.');
+  } catch (err) {
+    showToast('Silme hatası: ' + err.message, 'error');
+  }
+};
 
   const handleBulkImport = async () => {
     const names = bulkMembers
