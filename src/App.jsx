@@ -298,43 +298,6 @@ export default function App() {
     setNewMember({ full_name: '', unit: '' });
     showToast('Ekip üyesi eklendi.');
   };
-const handleUpdateMember = async (id, currentName, currentUnit) => {
-  const updatedName = window.prompt('Yeni Ad Soyad:', currentName);
-  if (updatedName === null || !updatedName.trim()) return;
-  const updatedUnit = window.prompt('Yeni Birim / Görev:', currentUnit || '');
-  if (updatedUnit === null) return;
-
-  try {
-    const cleanName = updatedName.trim();
-    const cleanUnit = updatedUnit.trim();
-    if (cloudMode) {
-      const { error } = await supabase
-        .from('team_members')
-        .update({ full_name: cleanName, unit: cleanUnit })
-        .eq('id', id);
-      if (error) throw error;
-    }
-    setMembers((prev) =>
-      prev.map((m) => (m.id === id ? { ...m, full_name: cleanName, unit: cleanUnit } : m))
-    );
-    showToast('Ekip üyesi güncellendi.');
-  } catch (err) {
-    showToast('Güncelleme hatası: ' + err.message, 'error');
-  }
-};
-
-const handleDeleteMember = async (id) => {
-  try {
-    if (cloudMode) {
-      const { error } = await supabase.from('team_members').delete().eq('id', id);
-      if (error) throw error;
-    }
-    setMembers((prev) => prev.filter((m) => m.id !== id));
-    showToast('Ekip üyesi silindi.');
-  } catch (err) {
-    showToast('Silme hatası: ' + err.message, 'error');
-  }
-};
 
   const handleBulkImport = async () => {
     const names = bulkMembers
@@ -354,6 +317,48 @@ const handleDeleteMember = async (id) => {
     }
     setBulkMembers('');
     showToast(`${names.length} kişi listeye eklendi.`);
+  };
+
+  const handleUpdateMember = async (id, currentName, currentUnit) => {
+    const updatedName = window.prompt('Yeni Ad Soyad:', currentName);
+    if (updatedName === null || !updatedName.trim()) return;
+    const updatedUnit = window.prompt('Yeni Birim / Görev:', currentUnit || '');
+    if (updatedUnit === null) return;
+
+    try {
+      const cleanName = updatedName.trim();
+      const cleanUnit = updatedUnit.trim();
+      if (cloudMode) {
+        const { error } = await supabase
+          .from('team_members')
+          .update({ full_name: cleanName, unit: cleanUnit })
+          .eq('id', id);
+        if (error) throw error;
+      }
+      const updated = members.map((m) =>
+        m.id === id ? { ...m, full_name: cleanName, unit: cleanUnit } : m
+      );
+      setMembers(updated);
+      if (!cloudMode) localStorage.setItem('filo_members', JSON.stringify(updated));
+      showToast('Ekip üyesi güncellendi.');
+    } catch (err) {
+      showToast('Güncelleme hatası: ' + err.message, 'error');
+    }
+  };
+
+  const handleDeleteMember = async (id) => {
+    try {
+      if (cloudMode) {
+        const { error } = await supabase.from('team_members').delete().eq('id', id);
+        if (error) throw error;
+      }
+      const updated = members.filter((m) => m.id !== id);
+      setMembers(updated);
+      if (!cloudMode) localStorage.setItem('filo_members', JSON.stringify(updated));
+      showToast('Ekip üyesi silindi.');
+    } catch (err) {
+      showToast('Silme hatası: ' + err.message, 'error');
+    }
   };
 
   const handleAddVehicle = async (e) => {
@@ -849,9 +854,28 @@ const handleDeleteMember = async (id) => {
 
             <div className="bg-white rounded-2xl divide-y divide-slate-100 border border-slate-200">
               {members.map((m) => (
-                <div key={m.id} className="px-4 py-2.5 flex items-center justify-between text-sm">
-                  <span className="font-medium text-slate-800">{m.full_name}</span>
-                  <span className="text-xs text-slate-500">{m.unit || 'Ekip'}</span>
+                <div key={m.id} className="px-4 py-2.5 flex items-center justify-between gap-2 text-sm">
+                  <div>
+                    <span className="font-medium text-slate-800">{m.full_name}</span>
+                    <span className="text-xs text-slate-500 ml-2">({m.unit || 'Ekip'})</span>
+                  </div>
+                  <div className="flex items-center gap-2">
+                    <button
+                      type="button"
+                      onClick={() => handleUpdateMember(m.id, m.full_name, m.unit)}
+                      className="text-xs font-semibold text-indigo-600 hover:text-indigo-800 px-2 py-1 rounded"
+                    >
+                      Düzenle
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => handleDeleteMember(m.id)}
+                      className="text-slate-400 hover:text-rose-600 p-1 rounded"
+                      title="Kişiyi Sil"
+                    >
+                      <Trash2 className="w-4 h-4" />
+                    </button>
+                  </div>
                 </div>
               ))}
             </div>
