@@ -1,7 +1,7 @@
 import React, { useState, useEffect, useMemo } from 'react';
 import { createClient } from '@supabase/supabase-js';
 import {
-  Car, Calendar, Users, Gauge, Plus, Trash2, AlertCircle
+  Car, Calendar, Users, Gauge, Plus, Trash2, AlertCircle, ShieldCheck, LogIn, LogOut, UserCheck
 } from 'lucide-react';
 
 const supabaseUrl =
@@ -30,6 +30,16 @@ export default function App() {
   const [selectedDate, setSelectedDate] = useState(() => new Date().toISOString().split('T')[0]);
   const [toast, setToast] = useState(null);
 
+  const [currentUser, setCurrentUser] = useState(() => {
+    try {
+      return JSON.parse(localStorage.getItem('filo_active_user') || 'null');
+    } catch {
+      return null;
+    }
+  });
+  const [loginNameInput, setLoginNameInput] = useState('');
+  const [showLoginBox, setShowLoginBox] = useState(false);
+
   const [resForm, setResForm] = useState({
     vehicle_id: '',
     member_name: '',
@@ -48,12 +58,71 @@ export default function App() {
   });
 
   const [newVehicle, setNewVehicle] = useState({ plate: '', model: '', current_km: '', capacity: 4 });
-  const [newMember, setNewMember] = useState({ full_name: '', unit: '' });
+  const [newMember, setNewMember] = useState({ full_name: '', unit: '', role: 'member' });
   const [bulkMembers, setBulkMembers] = useState('');
+
+  const isAdmin = currentUser?.role === 'admin';
 
   const showToast = (msg, type = 'success') => {
     setToast({ msg, type });
     setTimeout(() => setToast(null), 4000);
+  };
+
+  const syncUserState = (userObj) => {
+    setCurrentUser(userObj);
+    if (userObj) {
+      localStorage.setItem('filo_active_user', JSON.stringify(userObj));
+      setResForm((prev) => ({ ...prev, member_name: userObj.full_name }));
+      setKmForm((prev) => ({ ...prev, driver_name: userObj.full_name }));
+    } else {
+      localStorage.removeItem('filo_active_user');
+    }
+  };
+
+  const handleLogin = (selectedFullName = '') => {
+    const queryName = (selectedFullName || loginNameInput).trim().toLocaleLowerCase('tr');
+    if (!queryName) {
+      showToast('Lütfen kullanıcı adınızı yazın veya listeden seçin.', 'error');
+      return;
+    }
+
+    const foundMember = members.find(
+      (m) => (m.full_name || '').trim().toLocaleLowerCase('tr') === queryName
+    );
+
+    if (foundMember) {
+      const role = foundMember.role === 'admin' ? 'admin' : 'member';
+      const activeObj = {
+        id: foundMember.id,
+        full_name: foundMember.full_name,
+        unit: foundMember.unit || 'Ekip',
+        role,
+      };
+      syncUserState(activeObj);
+      setLoginNameInput('');
+      setShowLoginBox(false);
+      showToast(
+        `${activeObj.full_name} olarak giriş yapıldı (${role === 'admin' ? 'Admin Yetkili' : 'Standart Kullanıcı'}).`
+      );
+      return;
+    }
+
+    const fallbackRole = members.length === 0 ? 'admin' : 'member';
+    const guestObj = {
+      id: `u-${Date.now()}`,
+      full_name: selectedFullName.trim() || loginNameInput.trim(),
+      unit: 'Ekip',
+      role: fallbackRole,
+    };
+    syncUserState(guestObj);
+    setLoginNameInput('');
+    setShowLoginBox(false);
+    showToast(`${guestObj.full_name} olarak giriş yapıldı.`);
+  };
+
+  const handleLogout = () => {
+    syncUserState(null);
+    showToast('Çıkış yapıldı.');
   };
 
   const loadAllData = async () => {
@@ -75,12 +144,27 @@ export default function App() {
         ...v,
         capacity: Number(v.capacity) || DEFAULT_CAPACITY,
       }));
+      const loadedMembers = mRes.data || [];
 
       setVehicles(loadedVehicles);
-      setMembers(mRes.data || []);
+      setMembers(loadedMembers);
       setReservations(rRes.data || []);
       setKmLogs(kRes.data || []);
       setCloudMode(true);
+
+      if (currentUser) {
+        const matched = loadedMembers.find(
+          (m) => (m.full_name || '').toLocaleLowerCase('tr') === currentUser.full_name.toLocaleLowerCase('tr')
+        );
+        if (matched) {
+          syncUserState({
+            id: matched.id,
+            full_name: matched.full_name,
+            unit: matched.unit || 'Ekip',
+            role: matched.role === 'admin' ? 'admin' : 'member',
+          });
+        }
+      }
 
       if (loadedVehicles.length > 0 && !resForm.vehicle_id) {
         setResForm((prev) => ({ ...prev, vehicle_id: loadedVehicles[0].id }));
@@ -133,8 +217,9 @@ export default function App() {
 
   const handleAddReservation = async (e) => {
     e.preventDefault();
-    if (!resForm.vehicle_id || !resForm.member_name) {
-      showToast('Lütfen araç ve personel seçin.', 'error');
+    const personName = (resForm.member_name || currentUser?.full_name || '').trim();
+    if (!resForm.vehicle_id || !personName) {
+      showToast('Lütfen araç ve personel seçin veya giriş yapın.', 'error');
       return;
     }
     const startIso = `${selectedDate}T${resForm.start_clock}:00`;
@@ -157,7 +242,7 @@ export default function App() {
 
     const payload = {
       vehicle_id: resForm.vehicle_id,
-      member_name: resForm.member_name,
+      member_name: personName,
       start_time: startIso,
       end_time: endIso,
       seats_used: requested,
@@ -189,11 +274,6 @@ export default function App() {
   };
 
   const handleJoinSeat = async (res) => {
-    const driverName = resForm.member_name || (members[0]?.full_name ?? '');
-    if (!driverName) {
-      showToast('Katılmak için önce yukarıdan kendi adınızı seçin.', 'error');
-      return;
-    }
     const vehicle = vehicles.find((v) => v.id === res.vehicle_id);
     const capacity = Number(vehicle?.capacity) || DEFAULT_CAPACITY;
     const occupied = getOccupiedSeats(res.vehicle_id, res.start_time, res.end_time);
@@ -202,17 +282,32 @@ export default function App() {
       return;
     }
 
+    const suggestedName = currentUser?.full_name || resForm.member_name || '';
+    const enteredName = window.prompt(
+      'Boş koltuğa katılacak kişinin Ad Soyad bilgisini girin:',
+      suggestedName
+    );
+    if (enteredName === null || !enteredName.trim()) {
+      showToast('Koltuk alımı iptal edildi: isim girilmedi.', 'error');
+      return;
+    }
+
+    const driverName = enteredName.trim();
     const newSeats = (Number(res.seats_used) || 1) + 1;
-    const updatedNames = res.member_name.includes(driverName)
+    const existingNames = (res.member_name || '')
+      .split(',')
+      .map((s) => s.trim().toLocaleLowerCase('tr'));
+    const updatedNames = existingNames.includes(driverName.toLocaleLowerCase('tr'))
       ? res.member_name
       : `${res.member_name}, ${driverName}`;
 
     try {
       if (cloudMode) {
-        await supabase
+        const { error } = await supabase
           .from('reservations')
           .update({ member_name: updatedNames, seats_used: newSeats })
           .eq('id', res.id);
+        if (error) throw error;
       }
       const updated = reservations.map((item) =>
         item.id === res.id ? { ...item, member_name: updatedNames, seats_used: newSeats } : item
@@ -221,32 +316,42 @@ export default function App() {
       if (!cloudMode) localStorage.setItem('filo_reservations', JSON.stringify(updated));
       showToast(`${driverName} boş koltuğa eklendi (${capacity - (occupied + 1)} boş koltuk kaldı).`);
     } catch (err) {
-      showToast('Koltuğa katılım güncellenemedi.', 'error');
+      showToast('Koltuğa katılım güncellenemedi: ' + err.message, 'error');
     }
   };
 
   const handleDeleteReservation = async (id) => {
-    if (cloudMode) {
-      await supabase.from('reservations').delete().eq('id', id);
+    if (!isAdmin) {
+      showToast('Rezervasyon silme yetkisi yalnızca Admin kullanıcılarına açıktır.', 'error');
+      return;
     }
-    const updated = reservations.filter((r) => r.id !== id);
-    setReservations(updated);
-    if (!cloudMode) localStorage.setItem('filo_reservations', JSON.stringify(updated));
-    showToast('Rezervasyon iptal edildi.');
+    try {
+      if (cloudMode) {
+        const { error } = await supabase.from('reservations').delete().eq('id', id);
+        if (error) throw error;
+      }
+      const updated = reservations.filter((r) => r.id !== id);
+      setReservations(updated);
+      if (!cloudMode) localStorage.setItem('filo_reservations', JSON.stringify(updated));
+      showToast('Rezervasyon silindi.');
+    } catch (err) {
+      showToast('Rezervasyon silinemedi: ' + err.message, 'error');
+    }
   };
 
   const handleAddKmLog = async (e) => {
     e.preventDefault();
     const sKm = Number(kmForm.start_km);
     const eKm = Number(kmForm.end_km);
-    if (!kmForm.vehicle_id || !kmForm.driver_name || eKm <= sKm) {
-      showToast('Dönüş KM değeri başlangıç KM değerinden büyük olmalıdır.', 'error');
+    const driverName = (kmForm.driver_name || currentUser?.full_name || '').trim();
+    if (!kmForm.vehicle_id || !driverName || eKm <= sKm) {
+      showToast('Sürücü adı girin ve dönüş KM değerini çıkış KM değerinden büyük yazın.', 'error');
       return;
     }
 
     const logItem = {
       vehicle_id: kmForm.vehicle_id,
-      driver_name: kmForm.driver_name,
+      driver_name: driverName,
       start_km: sKm,
       end_km: eKm,
       route_note: kmForm.route_note.trim(),
@@ -286,16 +391,30 @@ export default function App() {
   const handleAddMember = async (e) => {
     e.preventDefault();
     if (!newMember.full_name.trim()) return;
-    const item = { full_name: newMember.full_name.trim(), unit: newMember.unit.trim() };
+    const roleVal = newMember.role === 'admin' ? 'admin' : 'member';
+    const item = {
+      full_name: newMember.full_name.trim(),
+      unit: newMember.unit.trim(),
+      role: roleVal,
+    };
     if (cloudMode) {
-      const { data, error } = await supabase.from('team_members').insert([item]).select();
-      if (!error && data) setMembers((prev) => [...prev, data[0]]);
+      let { data, error } = await supabase.from('team_members').insert([item]).select();
+      if (error) {
+        const { role, ...fallback } = item;
+        const retry = await supabase.from('team_members').insert([fallback]).select();
+        if (retry.error) {
+          showToast('Kişi eklenemedi: ' + retry.error.message, 'error');
+          return;
+        }
+        data = [{ ...retry.data[0], role: roleVal }];
+      }
+      if (data) setMembers((prev) => [...prev, data[0]]);
     } else {
       const updated = [...members, { ...item, id: `m-${Date.now()}` }];
       setMembers(updated);
       localStorage.setItem('filo_members', JSON.stringify(updated));
     }
-    setNewMember({ full_name: '', unit: '' });
+    setNewMember({ full_name: '', unit: '', role: 'member' });
     showToast('Ekip üyesi eklendi.');
   };
 
@@ -306,10 +425,17 @@ export default function App() {
       .filter(Boolean);
     if (names.length === 0) return;
 
-    const rows = names.map((full_name) => ({ full_name, unit: 'Departman' }));
+    const rows = names.map((full_name) => ({ full_name, unit: 'Departman', role: 'member' }));
     if (cloudMode) {
-      const { data, error } = await supabase.from('team_members').insert(rows).select();
-      if (!error && data) setMembers((prev) => [...prev, ...data]);
+      let { data, error } = await supabase.from('team_members').insert(rows).select();
+      if (error) {
+        const fallbackRows = names.map((full_name) => ({ full_name, unit: 'Departman' }));
+        const retry = await supabase.from('team_members').insert(fallbackRows).select();
+        if (!retry.error && retry.data) {
+          data = retry.data.map((r) => ({ ...r, role: 'member' }));
+        }
+      }
+      if (data) setMembers((prev) => [...prev, ...data]);
     } else {
       const updated = [...members, ...rows.map((r, i) => ({ ...r, id: `m-${Date.now()}-${i}` }))];
       setMembers(updated);
@@ -319,11 +445,17 @@ export default function App() {
     showToast(`${names.length} kişi listeye eklendi.`);
   };
 
-  const handleUpdateMember = async (id, currentName, currentUnit) => {
-    const updatedName = window.prompt('Yeni Ad Soyad:', currentName);
+  const handleUpdateMember = async (memberObj) => {
+    const updatedName = window.prompt('Yeni Ad Soyad:', memberObj.full_name);
     if (updatedName === null || !updatedName.trim()) return;
-    const updatedUnit = window.prompt('Yeni Birim / Görev:', currentUnit || '');
+    const updatedUnit = window.prompt('Yeni Birim / Görev:', memberObj.unit || '');
     if (updatedUnit === null) return;
+    const roleChoice = window.prompt(
+      'Yetki (admin veya member yazın):',
+      memberObj.role === 'admin' ? 'admin' : 'member'
+    );
+    const cleanRole =
+      roleChoice !== null && roleChoice.trim().toLowerCase() === 'admin' ? 'admin' : 'member';
 
     try {
       const cleanName = updatedName.trim();
@@ -331,16 +463,27 @@ export default function App() {
       if (cloudMode) {
         const { error } = await supabase
           .from('team_members')
-          .update({ full_name: cleanName, unit: cleanUnit })
-          .eq('id', id);
-        if (error) throw error;
+          .update({ full_name: cleanName, unit: cleanUnit, role: cleanRole })
+          .eq('id', memberObj.id);
+        if (error) {
+          const retry = await supabase
+            .from('team_members')
+            .update({ full_name: cleanName, unit: cleanUnit })
+            .eq('id', memberObj.id);
+          if (retry.error) throw retry.error;
+        }
       }
       const updated = members.map((m) =>
-        m.id === id ? { ...m, full_name: cleanName, unit: cleanUnit } : m
+        m.id === memberObj.id
+          ? { ...m, full_name: cleanName, unit: cleanUnit, role: cleanRole }
+          : m
       );
       setMembers(updated);
       if (!cloudMode) localStorage.setItem('filo_members', JSON.stringify(updated));
-      showToast('Ekip üyesi güncellendi.');
+      if (currentUser?.id === memberObj.id) {
+        syncUserState({ ...currentUser, full_name: cleanName, unit: cleanUnit, role: cleanRole });
+      }
+      showToast('Ekip üyesi ve yetkisi güncellendi.');
     } catch (err) {
       showToast('Güncelleme hatası: ' + err.message, 'error');
     }
@@ -355,6 +498,9 @@ export default function App() {
       const updated = members.filter((m) => m.id !== id);
       setMembers(updated);
       if (!cloudMode) localStorage.setItem('filo_members', JSON.stringify(updated));
+      if (currentUser?.id === id) {
+        syncUserState(null);
+      }
       showToast('Ekip üyesi silindi.');
     } catch (err) {
       showToast('Silme hatası: ' + err.message, 'error');
@@ -417,23 +563,108 @@ export default function App() {
   return (
     <div className="min-h-screen bg-slate-100 text-slate-800 pb-24">
       <header className="bg-slate-900 text-white px-4 py-4 sticky top-0 z-20 shadow">
-        <div className="max-w-3xl mx-auto flex items-center justify-between">
-          <div className="flex items-center gap-2.5">
-            <div className="bg-indigo-600 p-2 rounded-xl">
-              <Car className="w-5 h-5 text-white" />
+        <div className="max-w-3xl mx-auto space-y-2.5">
+          <div className="flex items-center justify-between gap-2">
+            <div className="flex items-center gap-2.5">
+              <div className="bg-indigo-600 p-2 rounded-xl">
+                <Car className="w-5 h-5 text-white" />
+              </div>
+              <div>
+                <h1 className="font-bold text-base leading-tight">Departman Araç & Koltuk Takip</h1>
+                <p className="text-xs text-slate-400">4 Kişilik Kapasite • Ortak Havuz</p>
+              </div>
             </div>
-            <div>
-              <h1 className="font-bold text-base leading-tight">Departman Araç & Koltuk Takip</h1>
-              <p className="text-xs text-slate-400">4 Kişilik Kapasite • Ortak Havuz</p>
-            </div>
+            <span
+              className={`text-xs px-2.5 py-1 rounded-full font-medium shrink-0 ${
+                cloudMode ? 'bg-emerald-500/20 text-emerald-300' : 'bg-amber-500/20 text-amber-300'
+              }`}
+            >
+              {cloudMode ? '● Canlı Bulut' : '● Yerel Mod'}
+            </span>
           </div>
-          <span
-            className={`text-xs px-2.5 py-1 rounded-full font-medium ${
-              cloudMode ? 'bg-emerald-500/20 text-emerald-300' : 'bg-amber-500/20 text-amber-300'
-            }`}
-          >
-            {cloudMode ? '● Canlı Bulut' : '● Yerel Mod'}
-          </span>
+
+          <div className="flex items-center justify-between gap-2 bg-slate-800/90 rounded-xl px-3 py-2 text-xs">
+            {currentUser ? (
+              <>
+                <div className="flex items-center gap-2 flex-wrap">
+                  <UserCheck className="w-4 h-4 text-emerald-400 shrink-0" />
+                  <span className="font-semibold text-white">{currentUser.full_name}</span>
+                  {isAdmin ? (
+                    <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-amber-400/20 text-amber-300 font-semibold">
+                      <ShieldCheck className="w-3.5 h-3.5" />
+                      Admin
+                    </span>
+                  ) : (
+                    <span className="px-2 py-0.5 rounded-full bg-slate-700 text-slate-300">
+                      Standart Kullanıcı
+                    </span>
+                  )}
+                </div>
+                <button
+                  type="button"
+                  onClick={handleLogout}
+                  className="inline-flex items-center gap-1 text-slate-300 hover:text-white font-semibold shrink-0"
+                >
+                  <LogOut className="w-3.5 h-3.5" />
+                  Çıkış
+                </button>
+              </>
+            ) : (
+              <>
+                <span className="text-slate-300">Kullanıcı girişi yapılmadı</span>
+                <button
+                  type="button"
+                  onClick={() => setShowLoginBox((prev) => !prev)}
+                  className="inline-flex items-center gap-1 bg-indigo-600 hover:bg-indigo-500 text-white font-semibold px-2.5 py-1 rounded-lg shrink-0"
+                >
+                  <LogIn className="w-3.5 h-3.5" />
+                  Giriş Yap
+                </button>
+              </>
+            )}
+          </div>
+
+          {!currentUser && showLoginBox && (
+            <div className="bg-slate-800 border border-slate-700 rounded-xl p-3 space-y-2">
+              <div className="flex gap-2">
+                <input
+                  type="text"
+                  placeholder="Kullanıcı adı (Ad Soyad)..."
+                  value={loginNameInput}
+                  onChange={(e) => setLoginNameInput(e.target.value)}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter') {
+                      e.preventDefault();
+                      handleLogin();
+                    }
+                  }}
+                  className="flex-1 rounded-lg bg-slate-900 border border-slate-700 px-3 py-1.5 text-xs text-white"
+                />
+                <button
+                  type="button"
+                  onClick={() => handleLogin()}
+                  className="bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-semibold px-3 py-1.5 rounded-lg"
+                >
+                  Tamam
+                </button>
+              </div>
+              {members.length > 0 && (
+                <div className="flex items-center gap-1.5 flex-wrap pt-1">
+                  <span className="text-[11px] text-slate-400">Hızlı seç:</span>
+                  {members.map((m) => (
+                    <button
+                      key={m.id}
+                      type="button"
+                      onClick={() => handleLogin(m.full_name)}
+                      className="text-[11px] bg-slate-700 hover:bg-slate-600 text-slate-100 px-2 py-0.5 rounded-md"
+                    >
+                      {m.full_name} {m.role === 'admin' ? '(Admin)' : ''}
+                    </button>
+                  ))}
+                </div>
+              )}
+            </div>
+          )}
         </div>
       </header>
 
@@ -668,13 +899,16 @@ export default function App() {
                             <p className="text-xs text-slate-500 mt-0.5">{r.route_note}</p>
                           )}
                         </div>
-                        <button
-                          onClick={() => handleDeleteReservation(r.id)}
-                          className="text-slate-400 hover:text-rose-600 p-1"
-                          title="Rezervasyonu Sil"
-                        >
-                          <Trash2 className="w-4 h-4" />
-                        </button>
+                        {isAdmin && (
+                          <button
+                            type="button"
+                            onClick={() => handleDeleteReservation(r.id)}
+                            className="text-slate-400 hover:text-rose-600 p-1"
+                            title="Rezervasyonu Sil (Admin)"
+                          >
+                            <Trash2 className="w-4 h-4" />
+                          </button>
+                        )}
                       </div>
 
                       <div className="bg-slate-50 rounded-xl p-2.5 flex items-center justify-between gap-2 flex-wrap">
@@ -694,6 +928,7 @@ export default function App() {
                         </div>
                         {empty > 0 ? (
                           <button
+                            type="button"
                             onClick={() => handleJoinSeat(r)}
                             className="shrink-0 bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold px-3 py-1.5 rounded-lg"
                           >
@@ -811,7 +1046,7 @@ export default function App() {
               className="bg-white rounded-2xl p-4 shadow-sm border border-slate-200 space-y-3"
             >
               <h2 className="font-bold text-sm text-slate-800">Personel Ekle (Sınırsız Liste)</h2>
-              <div className="grid grid-cols-2 gap-2.5">
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
                 <input
                   type="text"
                   placeholder="Ad Soyad"
@@ -826,6 +1061,14 @@ export default function App() {
                   onChange={(e) => setNewMember({ ...newMember, unit: e.target.value })}
                   className="rounded-xl border border-slate-200 bg-slate-50 px-3 py-2 text-sm"
                 />
+                <select
+                  value={newMember.role}
+                  onChange={(e) => setNewMember({ ...newMember, role: e.target.value })}
+                  className="rounded-xl border border-slate-200 bg-slate-50 px-3 py-2 text-sm"
+                >
+                  <option value="member">Standart Kullanıcı</option>
+                  <option value="admin">Admin (Rezervasyon Silebilir)</option>
+                </select>
               </div>
               <button
                 type="submit"
@@ -845,6 +1088,7 @@ export default function App() {
                 className="w-full rounded-xl border border-slate-200 bg-slate-50 p-3 text-sm"
               />
               <button
+                type="button"
                 onClick={handleBulkImport}
                 className="w-full bg-slate-800 text-white font-semibold py-2 rounded-xl text-sm"
               >
@@ -855,14 +1099,19 @@ export default function App() {
             <div className="bg-white rounded-2xl divide-y divide-slate-100 border border-slate-200">
               {members.map((m) => (
                 <div key={m.id} className="px-4 py-2.5 flex items-center justify-between gap-2 text-sm">
-                  <div>
+                  <div className="flex items-center gap-2 flex-wrap">
                     <span className="font-medium text-slate-800">{m.full_name}</span>
-                    <span className="text-xs text-slate-500 ml-2">({m.unit || 'Ekip'})</span>
+                    <span className="text-xs text-slate-500">({m.unit || 'Ekip'})</span>
+                    {m.role === 'admin' && (
+                      <span className="text-[11px] font-bold px-2 py-0.5 rounded-full bg-amber-100 text-amber-800">
+                        Admin
+                      </span>
+                    )}
                   </div>
                   <div className="flex items-center gap-2">
                     <button
                       type="button"
-                      onClick={() => handleUpdateMember(m.id, m.full_name, m.unit)}
+                      onClick={() => handleUpdateMember(m)}
                       className="text-xs font-semibold text-indigo-600 hover:text-indigo-800 px-2 py-1 rounded"
                     >
                       Düzenle
