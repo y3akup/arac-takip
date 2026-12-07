@@ -271,19 +271,35 @@ export default function App() {
     }
     const startIso = `${selectedDate}T${resForm.start_clock}:00`;
     const endIso = `${selectedDate}T${resForm.end_clock}:00`;
-    if (new Date(endIso) <= new Date(startIso)) {
+    const startMs = new Date(startIso).getTime();
+    const endMs = new Date(endIso).getTime();
+
+    if (endMs <= startMs) {
       showToast('Bitiş saati başlangıçtan sonra olmalıdır.', 'error');
+      return;
+    }
+
+    const overlapping = reservations.filter((r) => {
+      if (r.vehicle_id !== resForm.vehicle_id) return false;
+      const rStart = new Date(r.start_time).getTime();
+      const rEnd = new Date(r.end_time).getTime();
+      return startMs < rEnd && endMs > rStart;
+    });
+
+    if (overlapping.length > 0) {
+      showToast(
+        'Bu araçta seçilen saat aralığıyla çakışan bir rezervasyon var. Boş koltuk varsa "+ Boş Koltuğa Katıl" kullanın.',
+        'error'
+      );
       return;
     }
 
     const vehicle = vehicles.find((v) => v.id === resForm.vehicle_id);
     const capacity = Number(vehicle?.capacity) || DEFAULT_CAPACITY;
-    const occupied = getOccupiedSeats(resForm.vehicle_id, startIso, endIso);
     const requested = Number(resForm.seats) || 1;
 
-    if (occupied + requested > capacity) {
-      const remaining = Math.max(0, capacity - occupied);
-      showToast(`Bu saatte araçta yalnızca ${remaining} boş koltuk kaldı!`, 'error');
+    if (requested > capacity) {
+      showToast(`Bu araçta en fazla ${capacity} koltuk seçilebilir.`, 'error');
       return;
     }
 
@@ -314,7 +330,7 @@ export default function App() {
         localStorage.setItem('filo_reservations', JSON.stringify(updated));
       }
       setResForm((prev) => ({ ...prev, route_note: '', seats: 1 }));
-      showToast(`Rezervasyon kaydedildi (${capacity - (occupied + requested)} boş koltuk kaldı).`);
+      showToast(`Rezervasyon kaydedildi (${capacity - requested} boş koltuk kaldı).`);
     } catch (err) {
       showToast('Kayıt hatası: ' + err.message, 'error');
     }
