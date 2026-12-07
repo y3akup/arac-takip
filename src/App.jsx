@@ -46,6 +46,26 @@ const getMemberExpectedPassword = (fullName = '') => {
   return (firstName + remainingParts).slice(0, 5);
 };
 
+const clockToMinutes = (clockStr = '') => {
+  const match = clockStr.match(/(\d{2}):(\d{2})/);
+  if (!match) return null;
+  return Number(match[1]) * 60 + Number(match[2]);
+};
+
+const extractDatePart = (isoOrDateStr = '') => {
+  const match = String(isoOrDateStr).match(/^(\d{4}-\d{2}-\d{2})/);
+  return match ? match[1] : '';
+};
+
+const extractClockPart = (isoOrClockStr = '') => {
+  const tMatch = String(isoOrClockStr).match(/T(\d{2}:\d{2})/);
+  if (tMatch) return tMatch[1];
+  const spaceMatch = String(isoOrClockStr).match(/\s(\d{2}:\d{2})/);
+  if (spaceMatch) return spaceMatch[1];
+  const plainMatch = String(isoOrClockStr).match(/^(\d{2}:\d{2})/);
+  return plainMatch ? plainMatch[1] : '';
+};
+
 const INITIAL_VEHICLES = [
   { id: 'v-1', plate: '06 MKE 001', model: 'Skoda Octavia', current_km: 42500, capacity: 4, status: 'Müsait' },
   { id: 'v-2', plate: '06 MKE 002', model: 'Renault Megane', current_km: 38200, capacity: 4, status: 'Müsait' },
@@ -246,20 +266,18 @@ export default function App() {
   }, []);
 
   const dayReservations = useMemo(() => {
-    return reservations.filter((r) => (r.start_time || '').startsWith(selectedDate));
+    return reservations.filter((r) => extractDatePart(r.start_time) === selectedDate);
   }, [reservations, selectedDate]);
 
-  const getOccupiedSeats = (vehicleId, startIso, endIso, excludeId = null) => {
-    const startMs = new Date(startIso).getTime();
-    const endMs = new Date(endIso).getTime();
-    return reservations
-      .filter((r) => {
-        if (r.vehicle_id !== vehicleId || r.id === excludeId) return false;
-        const rStart = new Date(r.start_time).getTime();
-        const rEnd = new Date(r.end_time).getTime();
-        return startMs < rEnd && endMs > rStart;
-      })
-      .reduce((sum, r) => sum + (Number(r.seats_used) || 1), 0);
+  const hasTimeOverlap = (resItem, dateStr, startMin, endMin) => {
+    if (resItem.vehicle_id !== resForm.vehicle_id) return false;
+    if (extractDatePart(resItem.start_time) !== dateStr) return false;
+
+    const rStartMin = clockToMinutes(extractClockPart(resItem.start_time));
+    const rEndMin = clockToMinutes(extractClockPart(resItem.end_time));
+
+    if (rStartMin === null || rEndMin === null) return true;
+    return startMin < rEndMin && endMin > rStartMin;
   };
 
   const handleAddReservation = async (e) => {
@@ -269,22 +287,18 @@ export default function App() {
       showToast('Lütfen araç ve personel seçin veya giriş yapın.', 'error');
       return;
     }
-    const startIso = `${selectedDate}T${resForm.start_clock}:00`;
-    const endIso = `${selectedDate}T${resForm.end_clock}:00`;
-    const startMs = new Date(startIso).getTime();
-    const endMs = new Date(endIso).getTime();
 
-    if (endMs <= startMs) {
+    const startMin = clockToMinutes(resForm.start_clock);
+    const endMin = clockToMinutes(resForm.end_clock);
+
+    if (startMin === null || endMin === null || endMin <= startMin) {
       showToast('Bitiş saati başlangıçtan sonra olmalıdır.', 'error');
       return;
     }
 
-    const overlapping = reservations.filter((r) => {
-      if (r.vehicle_id !== resForm.vehicle_id) return false;
-      const rStart = new Date(r.start_time).getTime();
-      const rEnd = new Date(r.end_time).getTime();
-      return startMs < rEnd && endMs > rStart;
-    });
+    const overlapping = reservations.filter((r) =>
+      hasTimeOverlap(r, selectedDate, startMin, endMin)
+    );
 
     if (overlapping.length > 0) {
       showToast(
@@ -302,6 +316,9 @@ export default function App() {
       showToast(`Bu araçta en fazla ${capacity} koltuk seçilebilir.`, 'error');
       return;
     }
+
+    const startIso = `${selectedDate}T${resForm.start_clock}:00`;
+    const endIso = `${selectedDate}T${resForm.end_clock}:00`;
 
     const payload = {
       vehicle_id: resForm.vehicle_id,
@@ -959,8 +976,8 @@ export default function App() {
                   const cap = Number(vehicle?.capacity) || 4;
                   const used = Number(r.seats_used) || 1;
                   const empty = Math.max(0, cap - used);
-                  const startStr = (r.start_time || '').slice(11, 16);
-                  const endStr = (r.end_time || '').slice(11, 16);
+                  const startStr = extractClockPart(r.start_time) || (r.start_time || '').slice(11, 16);
+                  const endStr = extractClockPart(r.end_time) || (r.end_time || '').slice(11, 16);
 
                   return (
                     <div
