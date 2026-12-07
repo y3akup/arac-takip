@@ -13,6 +13,27 @@ const supabaseAnonKey =
 const supabase = createClient(supabaseUrl, supabaseAnonKey);
 
 const DEFAULT_CAPACITY = 4;
+const ADMIN_PASSWORD = import.meta.env.VITE_ADMIN_PASSWORD || 'Ankara90!';
+
+const normalizeTr = (text = '') =>
+  text
+    .toString()
+    .trim()
+    .toLocaleLowerCase('tr')
+    .replace(/ğ/g, 'g')
+    .replace(/ü/g, 'u')
+    .replace(/ş/g, 's')
+    .replace(/ı/g, 'i')
+    .replace(/i̇/g, 'i')
+    .replace(/ö/g, 'o')
+    .replace(/ç/g, 'c');
+
+const getMemberExpectedPassword = (fullName = '') => {
+  const cleanName = fullName.trim();
+  const firstWord = cleanName.split(/\s+/)[0] || cleanName;
+  const sourceForPrefix = firstWord.length >= 5 ? firstWord : cleanName.replace(/\s+/g, '');
+  return normalizeTr(sourceForPrefix).slice(0, 5);
+};
 
 const INITIAL_VEHICLES = [
   { id: 'v-1', plate: '06 MKE 001', model: 'Skoda Octavia', current_km: 42500, capacity: 4, status: 'Müsait' },
@@ -38,6 +59,7 @@ export default function App() {
     }
   });
   const [loginNameInput, setLoginNameInput] = useState('');
+  const [loginPasswordInput, setLoginPasswordInput] = useState('');
   const [showLoginBox, setShowLoginBox] = useState(false);
 
   const [resForm, setResForm] = useState({
@@ -80,48 +102,62 @@ export default function App() {
   };
 
   const handleLogin = (selectedFullName = '') => {
-    const queryName = (selectedFullName || loginNameInput).trim().toLocaleLowerCase('tr');
-    if (!queryName) {
+    const rawName = (selectedFullName || loginNameInput).trim();
+    const enteredPass = loginPasswordInput.trim();
+
+    if (!rawName) {
       showToast('Lütfen kullanıcı adınızı yazın veya listeden seçin.', 'error');
       return;
     }
 
-    const foundMember = members.find(
-      (m) => (m.full_name || '').trim().toLocaleLowerCase('tr') === queryName
-    );
-
-    if (foundMember) {
-      const role = foundMember.role === 'admin' ? 'admin' : 'member';
-      const activeObj = {
-        id: foundMember.id,
-        full_name: foundMember.full_name,
-        unit: foundMember.unit || 'Ekip',
-        role,
-      };
-      syncUserState(activeObj);
-      setLoginNameInput('');
-      setShowLoginBox(false);
-      showToast(
-        `${activeObj.full_name} olarak giriş yapıldı (${role === 'admin' ? 'Admin Yetkili' : 'Standart Kullanıcı'}).`
-      );
+    if (!enteredPass) {
+      showToast('Lütfen giriş şifresini girin.', 'error');
       return;
     }
 
-    const fallbackRole = members.length === 0 ? 'admin' : 'member';
-    const guestObj = {
-      id: `u-${Date.now()}`,
-      full_name: selectedFullName.trim() || loginNameInput.trim(),
-      unit: 'Ekip',
-      role: fallbackRole,
+    const queryNorm = normalizeTr(rawName);
+    const foundMember = members.find((m) => normalizeTr(m.full_name || '') === queryNorm);
+    const resolvedName = foundMember ? foundMember.full_name : rawName;
+    const resolvedRole = foundMember
+      ? foundMember.role === 'admin'
+        ? 'admin'
+        : 'member'
+      : enteredPass === ADMIN_PASSWORD
+      ? 'admin'
+      : 'member';
+
+    if (resolvedRole === 'admin') {
+      if (enteredPass !== ADMIN_PASSWORD) {
+        showToast('Admin şifresi hatalı.', 'error');
+        return;
+      }
+    } else {
+      const expectedMemberPass = getMemberExpectedPassword(resolvedName);
+      if (normalizeTr(enteredPass) !== expectedMemberPass) {
+        showToast('Personel şifresi hatalı (adın ilk 5 harfi olmalıdır).', 'error');
+        return;
+      }
+    }
+
+    const activeObj = {
+      id: foundMember ? foundMember.id : `u-${Date.now()}`,
+      full_name: resolvedName,
+      unit: foundMember?.unit || 'Ekip',
+      role: resolvedRole,
     };
-    syncUserState(guestObj);
+
+    syncUserState(activeObj);
     setLoginNameInput('');
+    setLoginPasswordInput('');
     setShowLoginBox(false);
-    showToast(`${guestObj.full_name} olarak giriş yapıldı.`);
+    showToast(
+      `${activeObj.full_name} olarak giriş yapıldı (${resolvedRole === 'admin' ? 'Admin Yetkili' : 'Standart Kullanıcı'}).`
+    );
   };
 
   const handleLogout = () => {
     syncUserState(null);
+    setLoginPasswordInput('');
     showToast('Çıkış yapıldı.');
   };
 
@@ -154,7 +190,7 @@ export default function App() {
 
       if (currentUser) {
         const matched = loadedMembers.find(
-          (m) => (m.full_name || '').toLocaleLowerCase('tr') === currentUser.full_name.toLocaleLowerCase('tr')
+          (m) => normalizeTr(m.full_name || '') === normalizeTr(currentUser.full_name || '')
         );
         if (matched) {
           syncUserState({
@@ -296,8 +332,8 @@ export default function App() {
     const newSeats = (Number(res.seats_used) || 1) + 1;
     const existingNames = (res.member_name || '')
       .split(',')
-      .map((s) => s.trim().toLocaleLowerCase('tr'));
-    const updatedNames = existingNames.includes(driverName.toLocaleLowerCase('tr'))
+      .map((s) => normalizeTr(s));
+    const updatedNames = existingNames.includes(normalizeTr(driverName))
       ? res.member_name
       : `${res.member_name}, ${driverName}`;
 
@@ -626,7 +662,7 @@ export default function App() {
 
           {!currentUser && showLoginBox && (
             <div className="bg-slate-800 border border-slate-700 rounded-xl p-3 space-y-2">
-              <div className="flex gap-2">
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
                 <input
                   type="text"
                   placeholder="Kullanıcı adı (Ad Soyad)..."
@@ -638,14 +674,27 @@ export default function App() {
                       handleLogin();
                     }
                   }}
-                  className="flex-1 rounded-lg bg-slate-900 border border-slate-700 px-3 py-1.5 text-xs text-white"
+                  className="rounded-lg bg-slate-900 border border-slate-700 px-3 py-1.5 text-xs text-white"
+                />
+                <input
+                  type="password"
+                  placeholder="Şifre (Admin: Ankara90!, Diğer: ilk 5 harf)"
+                  value={loginPasswordInput}
+                  onChange={(e) => setLoginPasswordInput(e.target.value)}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter') {
+                      e.preventDefault();
+                      handleLogin();
+                    }
+                  }}
+                  className="rounded-lg bg-slate-900 border border-slate-700 px-3 py-1.5 text-xs text-white"
                 />
                 <button
                   type="button"
                   onClick={() => handleLogin()}
                   className="bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-semibold px-3 py-1.5 rounded-lg"
                 >
-                  Tamam
+                  Girişi Onayla
                 </button>
               </div>
               {members.length > 0 && (
@@ -655,7 +704,7 @@ export default function App() {
                     <button
                       key={m.id}
                       type="button"
-                      onClick={() => handleLogin(m.full_name)}
+                      onClick={() => setLoginNameInput(m.full_name)}
                       className="text-[11px] bg-slate-700 hover:bg-slate-600 text-slate-100 px-2 py-0.5 rounded-md"
                     >
                       {m.full_name} {m.role === 'admin' ? '(Admin)' : ''}
