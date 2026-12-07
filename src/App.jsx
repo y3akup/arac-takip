@@ -8,7 +8,7 @@ const supabaseUrl =
   import.meta.env.VITE_SUPABASE_URL || 'https://gnkqhgwecckpnbmplfqi.supabase.co';
 const supabaseAnonKey =
   import.meta.env.VITE_SUPABASE_ANON_KEY ||
-  'Sb_publishable_s8kFm1IzkxT2qtz2lTA09g_a0DIYiEY';
+  'sb_publishable_s8kFm1IzkxT2qtz2lTA09g_a0DIYiEY';
 
 const supabase = createClient(supabaseUrl, supabaseAnonKey);
 
