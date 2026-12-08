@@ -28,6 +28,17 @@ const normalizeTr = (text = '') =>
     .replace(/ö/g, 'o')
     .replace(/ç/g, 'c');
 
+const parseNamesList = (memberNameStr = '') =>
+  String(memberNameStr)
+    .split(',')
+    .map((n) => n.trim())
+    .filter(Boolean);
+
+const hasDuplicateName = (memberNameStr = '', candidateName = '') => {
+  const existingNorms = parseNamesList(memberNameStr).map((n) => normalizeTr(n));
+  return existingNorms.includes(normalizeTr(candidateName));
+};
+
 const getMemberExpectedPassword = (fullName = '') => {
   const parts = fullName
     .trim()
@@ -282,9 +293,13 @@ export default function App() {
 
   const handleAddReservation = async (e) => {
     e.preventDefault();
-    const personName = (resForm.member_name || currentUser?.full_name || '').trim();
-    if (!resForm.vehicle_id || !personName) {
-      showToast('Lütfen araç ve personel seçin veya giriş yapın.', 'error');
+    const personName = (resForm.member_name || '').trim();
+    if (!resForm.vehicle_id) {
+      showToast('Lütfen araç seçin.', 'error');
+      return;
+    }
+    if (!personName) {
+      showToast('Koltuk rezervasyonu için isim girmek zorunludur.', 'error');
       return;
     }
 
@@ -362,24 +377,23 @@ export default function App() {
       return;
     }
 
-    const suggestedName = currentUser?.full_name || resForm.member_name || '';
     const enteredName = window.prompt(
-      'Boş koltuğa katılacak kişinin Ad Soyad bilgisini girin:',
-      suggestedName
+      'Boş koltuğa katılacak kişinin Ad Soyad bilgisini girin (zorunlu):',
+      ''
     );
     if (enteredName === null || !enteredName.trim()) {
-      showToast('Koltuk alımı iptal edildi.', 'error');
+      showToast('Koltuk seçimi için isim girmek zorunludur.', 'error');
       return;
     }
 
     const driverName = enteredName.trim();
+    if (hasDuplicateName(res.member_name, driverName)) {
+      showToast(`${driverName} bu rezervasyonda zaten kayıtlı; aynı isim birden fazla kez yazılamaz.`, 'error');
+      return;
+    }
+
     const newSeats = Math.min(capacity, currentUsed + 1);
-    const existingNames = (res.member_name || '')
-      .split(',')
-      .map((s) => normalizeTr(s));
-    const updatedNames = existingNames.includes(normalizeTr(driverName))
-      ? res.member_name
-      : `${res.member_name}, ${driverName}`;
+    const updatedNames = parseNamesList(res.member_name).concat(driverName).join(', ');
 
     try {
       if (cloudMode) {
@@ -885,28 +899,22 @@ export default function App() {
                 </div>
 
                 <div>
-                  <label className="text-xs font-medium text-slate-600">Personel</label>
-                  {members.length > 0 ? (
-                    <select
-                      value={resForm.member_name}
-                      onChange={(e) => setResForm({ ...resForm, member_name: e.target.value })}
-                      className="w-full mt-1 rounded-xl border border-slate-200 bg-slate-50 px-3 py-2 text-sm"
-                    >
-                      <option value="">Kişi seçiniz...</option>
+                  <label className="text-xs font-medium text-slate-600">Personel (İsim Zorunlu)</label>
+                  <input
+                    type="text"
+                    list="team-members-datalist"
+                    required
+                    placeholder="Ad Soyad yazın veya seçin..."
+                    value={resForm.member_name}
+                    onChange={(e) => setResForm({ ...resForm, member_name: e.target.value })}
+                    className="w-full mt-1 rounded-xl border border-slate-200 bg-slate-50 px-3 py-2 text-sm"
+                  />
+                  {members.length > 0 && (
+                    <datalist id="team-members-datalist">
                       {members.map((m) => (
-                        <option key={m.id} value={m.full_name}>
-                          {m.full_name}
-                        </option>
+                        <option key={m.id} value={m.full_name} />
                       ))}
-                    </select>
-                  ) : (
-                    <input
-                      type="text"
-                      placeholder="Ad Soyad yazın"
-                      value={resForm.member_name}
-                      onChange={(e) => setResForm({ ...resForm, member_name: e.target.value })}
-                      className="w-full mt-1 rounded-xl border border-slate-200 bg-slate-50 px-3 py-2 text-sm"
-                    />
+                    </datalist>
                   )}
                 </div>
               </div>
@@ -978,6 +986,7 @@ export default function App() {
                   const empty = Math.max(0, cap - used);
                   const startStr = extractClockPart(r.start_time) || (r.start_time || '').slice(11, 16);
                   const endStr = extractClockPart(r.end_time) || (r.end_time || '').slice(11, 16);
+                  const passengerNames = parseNamesList(r.member_name);
 
                   return (
                     <div
@@ -985,7 +994,7 @@ export default function App() {
                       className="bg-white rounded-2xl p-4 shadow-sm border border-slate-200 space-y-3"
                     >
                       <div className="flex items-start justify-between gap-2">
-                        <div>
+                        <div className="space-y-1.5">
                           <div className="flex items-center gap-2 flex-wrap">
                             <span className="font-bold text-sm text-slate-900">
                               {vehicle?.plate || 'Araç'} ({vehicle?.model || ''})
@@ -994,9 +1003,19 @@ export default function App() {
                               {startStr} – {endStr}
                             </span>
                           </div>
-                          <p className="text-sm font-medium text-slate-700 mt-1">{r.member_name}</p>
+                          <div className="flex items-center gap-1.5 flex-wrap">
+                            <span className="text-xs font-semibold text-slate-500">Yolcular:</span>
+                            {passengerNames.map((person, pIdx) => (
+                              <span
+                                key={`${r.id}-p-${pIdx}`}
+                                className="text-xs font-semibold px-2.5 py-0.5 rounded-full bg-slate-100 text-slate-800 border border-slate-200"
+                              >
+                                {person}
+                              </span>
+                            ))}
+                          </div>
                           {r.route_note && (
-                            <p className="text-xs text-slate-500 mt-0.5">{r.route_note}</p>
+                            <p className="text-xs text-slate-500">{r.route_note}</p>
                           )}
                         </div>
                         {isAdmin && (
