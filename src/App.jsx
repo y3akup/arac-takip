@@ -1,7 +1,7 @@
 import React, { useState, useEffect, useMemo } from 'react';
 import { createClient } from '@supabase/supabase-js';
 import {
-  Car, Calendar, Users, Gauge, Plus, Trash2, AlertCircle, ShieldCheck, LogIn, LogOut, UserCheck
+  Car, Calendar, Users, Gauge, Plus, Trash2, AlertCircle, ShieldCheck, LogIn, LogOut, UserCheck, X
 } from 'lucide-react';
 
 const supabaseUrl =
@@ -92,6 +92,9 @@ export default function App() {
   const [cloudMode, setCloudMode] = useState(true);
   const [selectedDate, setSelectedDate] = useState(() => new Date().toISOString().split('T')[0]);
   const [toast, setToast] = useState(null);
+
+  const [joinTargetRes, setJoinTargetRes] = useState(null);
+  const [joinSelectedMember, setJoinSelectedMember] = useState('');
 
   const [currentUser, setCurrentUser] = useState(() => {
     try {
@@ -299,7 +302,7 @@ export default function App() {
       return;
     }
     if (!personName) {
-      showToast('Koltuk rezervasyonu için isim girmek zorunludur.', 'error');
+      showToast('Lütfen ekip listesinden bir personel seçin.', 'error');
       return;
     }
 
@@ -368,7 +371,7 @@ export default function App() {
     }
   };
 
-  const handleJoinSeat = async (res) => {
+  const openJoinModal = (res) => {
     const vehicle = vehicles.find((v) => v.id === res.vehicle_id);
     const capacity = Number(vehicle?.capacity) || DEFAULT_CAPACITY;
     const currentUsed = Number(res.seats_used) || 1;
@@ -376,24 +379,89 @@ export default function App() {
       showToast('Bu seferde boş koltuk kalmadı.', 'error');
       return;
     }
+    if (members.length === 0) {
+      showToast('Önce Ekip sekmesinden personel ekleyin.', 'error');
+      return;
+    }
+    const availableMember =
+      members.find((m) => !hasDuplicateName(res.member_name, m.full_name))?.full_name || '';
+    setJoinTargetRes(res);
+    setJoinSelectedMember(availableMember);
+  };
 
-    const enteredName = window.prompt(
-      'Boş koltuğa katılacak kişinin Ad Soyad bilgisini girin (zorunlu):',
-      ''
-    );
-    if (enteredName === null || !enteredName.trim()) {
-      showToast('Koltuk seçimi için isim girmek zorunludur.', 'error');
+  const handleConfirmJoinSeat = async (e) => {
+    e.preventDefault();
+    if (!joinTargetRes) return;
+
+    const vehicle = vehicles.find((v) => v.id === joinTargetRes.vehicle_id);
+    const capacity = Number(vehicle?.capacity) || DEFAULT_CAPACITY;
+    const currentUsed = Number(joinTargetRes.seats_used) || 1;
+
+    if (currentUsed >= capacity) {
+      showToast('Bu seferde boş koltuk kalmadı.', 'error');
+      setJoinTargetRes(null);
       return;
     }
 
-    const driverName = enteredName.trim();
-    if (hasDuplicateName(res.member_name, driverName)) {
+    const driverName = (joinSelectedMember || '').trim();
+    if (!driverName) {
+      showToast('Lütfen ekip listesinden bir kişi seçin.', 'error');
+      return;
+    }
+
+    if (hasDuplicateName(joinTargetRes.member_name, driverName)) {
       showToast(`${driverName} bu rezervasyonda zaten kayıtlı; aynı isim birden fazla kez yazılamaz.`, 'error');
       return;
     }
 
     const newSeats = Math.min(capacity, currentUsed + 1);
-    const updatedNames = parseNamesList(res.member_name).concat(driverName).join(', ');
+    const updatedNames = parseNamesList(joinTargetRes.member_name).concat(driverName).join(', ');
+
+    try {
+      if (cloudMode) {
+        let { error } = await supabase
+          .from('reservations')
+          .update({ member_name: updatedNames, seats_used: newSeats })
+          .eq('id', joinTargetRes.id);
+
+        if (error) {
+          const retry = await supabase
+            .from('reservations')
+            .update({ member_name: updatedNames })
+            .eq('id', joinTargetRes.id);
+          if (retry.error) throw retry.error;
+        }
+      }
+      const updated = reservations.map((item) =>
+        item.id === joinTargetRes.id ? { ...item, member_name: updatedNames, seats_used: newSeats } : item
+      );
+      setReservations(updated);
+      if (!cloudMode) localStorage.setItem('filo_reservations', JSON.stringify(updated));
+      setJoinTargetRes(null);
+      setJoinSelectedMember('');
+      showToast(`${driverName} boş koltuğa eklendi (${capacity - newSeats} boş koltuk kaldı).`);
+    } catch (err) {
+      showToast('Koltuğa katılım güncellenemedi: ' + (err?.message || JSON.stringify(err)), 'error');
+    }
+  };
+
+  const handleRemovePassenger = async (res, passengerNameToRemove) => {
+    if (!isAdmin) {
+      showToast('Yolcu silme yetkisi yalnızca Admin kullanıcılarına açıktır.', 'error');
+      return;
+    }
+
+    const remainingNames = parseNamesList(res.member_name).filter(
+      (name) => normalizeTr(name) !== normalizeTr(passengerNameToRemove)
+    );
+
+    if (remainingNames.length === 0) {
+      await handleDeleteReservation(res.id);
+      return;
+    }
+
+    const updatedNames = remainingNames.join(', ');
+    const newSeats = Math.max(1, remainingNames.length);
 
     try {
       if (cloudMode) {
@@ -415,9 +483,9 @@ export default function App() {
       );
       setReservations(updated);
       if (!cloudMode) localStorage.setItem('filo_reservations', JSON.stringify(updated));
-      showToast(`${driverName} boş koltuğa eklendi (${capacity - newSeats} boş koltuk kaldı).`);
+      showToast(`${passengerNameToRemove} rezervasyondan çıkarıldı.`);
     } catch (err) {
-      showToast('Koltuğa katılım güncellenemedi: ' + (err?.message || JSON.stringify(err)), 'error');
+      showToast('Yolcu silinemedi: ' + (err?.message || JSON.stringify(err)), 'error');
     }
   };
 
@@ -797,6 +865,59 @@ export default function App() {
         </div>
       )}
 
+      {joinTargetRes && (
+        <div className="fixed inset-0 bg-slate-950/60 z-30 flex items-center justify-center p-4">
+          <form
+            onSubmit={handleConfirmJoinSeat}
+            className="bg-white rounded-2xl p-5 max-w-sm w-full shadow-xl border border-slate-200 space-y-4"
+          >
+            <div className="flex items-center justify-between">
+              <h3 className="font-bold text-slate-900 text-sm">Boş Koltuğa Yolcu Ekle</h3>
+              <button
+                type="button"
+                onClick={() => setJoinTargetRes(null)}
+                className="text-slate-400 hover:text-slate-700"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <div>
+              <label className="text-xs font-medium text-slate-600">Ekip Listesinden Kişi Seçin</label>
+              <select
+                value={joinSelectedMember}
+                onChange={(e) => setJoinSelectedMember(e.target.value)}
+                required
+                className="w-full mt-1 rounded-xl border border-slate-200 bg-slate-50 px-3 py-2 text-sm"
+              >
+                <option value="">Kişi seçiniz...</option>
+                {members.map((m) => (
+                  <option key={m.id} value={m.full_name}>
+                    {m.full_name} {m.unit ? `(${m.unit})` : ''}
+                  </option>
+                ))}
+              </select>
+            </div>
+
+            <div className="flex items-center gap-2">
+              <button
+                type="button"
+                onClick={() => setJoinTargetRes(null)}
+                className="flex-1 bg-slate-100 hover:bg-slate-200 text-slate-700 font-semibold py-2 rounded-xl text-xs"
+              >
+                İptal
+              </button>
+              <button
+                type="submit"
+                className="flex-1 bg-emerald-600 hover:bg-emerald-700 text-white font-semibold py-2 rounded-xl text-xs"
+              >
+                Koltuğa Ekle
+              </button>
+            </div>
+          </form>
+        </div>
+      )}
+
       <main className="max-w-3xl mx-auto p-4 space-y-5">
         {activeTab === 'calendar' && (
           <>
@@ -899,23 +1020,20 @@ export default function App() {
                 </div>
 
                 <div>
-                  <label className="text-xs font-medium text-slate-600">Personel (İsim Zorunlu)</label>
-                  <input
-                    type="text"
-                    list="team-members-datalist"
-                    required
-                    placeholder="Ad Soyad yazın veya seçin..."
+                  <label className="text-xs font-medium text-slate-600">Personel (Ekip Listesinden)</label>
+                  <select
                     value={resForm.member_name}
                     onChange={(e) => setResForm({ ...resForm, member_name: e.target.value })}
+                    required
                     className="w-full mt-1 rounded-xl border border-slate-200 bg-slate-50 px-3 py-2 text-sm"
-                  />
-                  {members.length > 0 && (
-                    <datalist id="team-members-datalist">
-                      {members.map((m) => (
-                        <option key={m.id} value={m.full_name} />
-                      ))}
-                    </datalist>
-                  )}
+                  >
+                    <option value="">Ekip listesinden seçin...</option>
+                    {members.map((m) => (
+                      <option key={m.id} value={m.full_name}>
+                        {m.full_name}
+                      </option>
+                    ))}
+                  </select>
                 </div>
               </div>
 
@@ -1008,9 +1126,19 @@ export default function App() {
                             {passengerNames.map((person, pIdx) => (
                               <span
                                 key={`${r.id}-p-${pIdx}`}
-                                className="text-xs font-semibold px-2.5 py-0.5 rounded-full bg-slate-100 text-slate-800 border border-slate-200"
+                                className="inline-flex items-center gap-1 text-xs font-semibold px-2.5 py-0.5 rounded-full bg-slate-100 text-slate-800 border border-slate-200"
                               >
-                                {person}
+                                <span>{person}</span>
+                                {isAdmin && (
+                                  <button
+                                    type="button"
+                                    onClick={() => handleRemovePassenger(r, person)}
+                                    className="text-rose-600 hover:text-rose-800 font-bold ml-0.5"
+                                    title={`${person} yolcusunu sil`}
+                                  >
+                                    ×
+                                  </button>
+                                )}
                               </span>
                             ))}
                           </div>
@@ -1048,7 +1176,7 @@ export default function App() {
                         {empty > 0 ? (
                           <button
                             type="button"
-                            onClick={() => handleJoinSeat(r)}
+                            onClick={() => openJoinModal(r)}
                             className="shrink-0 bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold px-3 py-1.5 rounded-lg"
                           >
                             + Boş Koltuğa Katıl ({empty})
