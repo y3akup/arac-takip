@@ -39,6 +39,18 @@ const hasDuplicateName = (memberNameStr = '', candidateName = '') => {
   return existingNorms.includes(normalizeTr(candidateName));
 };
 
+const hasDuplicateInArray = (nameArr = []) => {
+  const seen = new Set();
+  for (const raw of nameArr) {
+    const clean = String(raw || '').trim();
+    if (!clean) continue;
+    const norm = normalizeTr(clean);
+    if (seen.has(norm)) return clean;
+    seen.add(norm);
+  }
+  return null;
+};
+
 const getMemberExpectedPassword = (fullName = '') => {
   const parts = fullName
     .trim()
@@ -109,7 +121,7 @@ export default function App() {
 
   const [resForm, setResForm] = useState({
     vehicle_id: '',
-    member_name: '',
+    passenger_names: [''],
     start_clock: '09:00',
     end_clock: '12:00',
     seats: 1,
@@ -139,11 +151,40 @@ export default function App() {
     setCurrentUser(userObj);
     if (userObj) {
       localStorage.setItem('filo_active_user', JSON.stringify(userObj));
-      setResForm((prev) => ({ ...prev, member_name: userObj.full_name }));
+      setResForm((prev) => {
+        const nextNames = [...(prev.passenger_names || [''])];
+        if (!nextNames[0]) nextNames[0] = userObj.full_name;
+        return { ...prev, passenger_names: nextNames };
+      });
       setKmForm((prev) => ({ ...prev, driver_name: userObj.full_name }));
     } else {
       localStorage.removeItem('filo_active_user');
     }
+  };
+
+  const handleSeatCountChange = (nextSeatCount) => {
+    const count = Math.max(1, Number(nextSeatCount) || 1);
+    setResForm((prev) => {
+      const currentArr = Array.isArray(prev.passenger_names) ? prev.passenger_names : [''];
+      const resized = Array.from({ length: count }, (_, idx) => currentArr[idx] || '');
+      return {
+        ...prev,
+        seats: count,
+        passenger_names: resized,
+      };
+    });
+  };
+
+  const handlePassengerSlotChange = (slotIndex, selectedName) => {
+    setResForm((prev) => {
+      const updatedSlots = Array.from({ length: prev.seats || 1 }, (_, idx) =>
+        idx === slotIndex ? selectedName : (prev.passenger_names?.[idx] || '')
+      );
+      return {
+        ...prev,
+        passenger_names: updatedSlots,
+      };
+    });
   };
 
   const handleLogin = (selectedFullName = '') => {
@@ -296,13 +337,25 @@ export default function App() {
 
   const handleAddReservation = async (e) => {
     e.preventDefault();
-    const personName = (resForm.member_name || '').trim();
+    const requested = Number(resForm.seats) || 1;
+    const slots = Array.from({ length: requested }, (_, idx) =>
+      String(resForm.passenger_names?.[idx] || '').trim()
+    );
+
     if (!resForm.vehicle_id) {
       showToast('Lütfen araç seçin.', 'error');
       return;
     }
-    if (!personName) {
-      showToast('Lütfen ekip listesinden bir personel seçin.', 'error');
+
+    const emptySlotIndex = slots.findIndex((name) => !name);
+    if (emptySlotIndex !== -1) {
+      showToast(`Lütfen ${emptySlotIndex + 1}. yolcu için ekip listesinden isim seçin.`, 'error');
+      return;
+    }
+
+    const dupName = hasDuplicateInArray(slots);
+    if (dupName) {
+      showToast(`${dupName} aynı rezervasyonda birden fazla kez seçilemez.`, 'error');
       return;
     }
 
@@ -328,7 +381,6 @@ export default function App() {
 
     const vehicle = vehicles.find((v) => v.id === resForm.vehicle_id);
     const capacity = Number(vehicle?.capacity) || DEFAULT_CAPACITY;
-    const requested = Number(resForm.seats) || 1;
 
     if (requested > capacity) {
       showToast(`Bu araçta en fazla ${capacity} koltuk seçilebilir.`, 'error');
@@ -337,10 +389,11 @@ export default function App() {
 
     const startIso = `${selectedDate}T${resForm.start_clock}:00`;
     const endIso = `${selectedDate}T${resForm.end_clock}:00`;
+    const joinedPassengerNames = slots.join(', ');
 
     const payload = {
       vehicle_id: resForm.vehicle_id,
-      member_name: personName,
+      member_name: joinedPassengerNames,
       start_time: startIso,
       end_time: endIso,
       seats_used: requested,
@@ -364,7 +417,7 @@ export default function App() {
         setReservations(updated);
         localStorage.setItem('filo_reservations', JSON.stringify(updated));
       }
-      setResForm((prev) => ({ ...prev, route_note: '', seats: 1 }));
+      setResForm((prev) => ({ ...prev, route_note: '', seats: 1, passenger_names: [''] }));
       showToast(`Rezervasyon kaydedildi (${capacity - requested} boş koltuk kaldı).`);
     } catch (err) {
       showToast('Kayıt hatası: ' + err.message, 'error');
@@ -1020,24 +1073,45 @@ export default function App() {
                 </div>
 
                 <div>
-                  <label className="text-xs font-medium text-slate-600">Personel (Ekip Listesinden)</label>
+                  <label className="text-xs font-medium text-slate-600">Koltuk Sayısı (1–4)</label>
                   <select
-                    value={resForm.member_name}
-                    onChange={(e) => setResForm({ ...resForm, member_name: e.target.value })}
-                    required
-                    className="w-full mt-1 rounded-xl border border-slate-200 bg-slate-50 px-3 py-2 text-sm"
+                    value={resForm.seats}
+                    onChange={(e) => handleSeatCountChange(Number(e.target.value))}
+                    className="w-full mt-1 rounded-xl border border-slate-200 bg-slate-50 px-3 py-2 text-sm font-semibold"
                   >
-                    <option value="">Ekip listesinden seçin...</option>
-                    {members.map((m) => (
-                      <option key={m.id} value={m.full_name}>
-                        {m.full_name}
+                    {[1, 2, 3, 4].map((n) => (
+                      <option key={n} value={n}>
+                        {n} Kişi ({4 - n} Boş)
                       </option>
                     ))}
                   </select>
                 </div>
               </div>
 
-              <div className="grid grid-cols-3 gap-2.5">
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                {Array.from({ length: Number(resForm.seats) || 1 }).map((_, slotIdx) => (
+                  <div key={`slot-${slotIdx}`}>
+                    <label className="text-xs font-medium text-slate-600">
+                      {slotIdx + 1}. Yolcu (Ekip Listesinden Zorunlu)
+                    </label>
+                    <select
+                      value={resForm.passenger_names?.[slotIdx] || ''}
+                      onChange={(e) => handlePassengerSlotChange(slotIdx, e.target.value)}
+                      required
+                      className="w-full mt-1 rounded-xl border border-slate-200 bg-slate-50 px-3 py-2 text-sm"
+                    >
+                      <option value="">{slotIdx + 1}. kişiyi seçin...</option>
+                      {members.map((m) => (
+                        <option key={m.id} value={m.full_name}>
+                          {m.full_name}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                ))}
+              </div>
+
+              <div className="grid grid-cols-2 gap-2.5">
                 <div>
                   <label className="text-xs font-medium text-slate-600">Başlangıç</label>
                   <input
@@ -1055,20 +1129,6 @@ export default function App() {
                     onChange={(e) => setResForm({ ...resForm, end_clock: e.target.value })}
                     className="w-full mt-1 rounded-xl border border-slate-200 bg-slate-50 px-2.5 py-2 text-sm"
                   />
-                </div>
-                <div>
-                  <label className="text-xs font-medium text-slate-600">Koltuk (1–4)</label>
-                  <select
-                    value={resForm.seats}
-                    onChange={(e) => setResForm({ ...resForm, seats: Number(e.target.value) })}
-                    className="w-full mt-1 rounded-xl border border-slate-200 bg-slate-50 px-2.5 py-2 text-sm font-semibold"
-                  >
-                    {[1, 2, 3, 4].map((n) => (
-                      <option key={n} value={n}>
-                        {n} Kişi ({4 - n} Boş)
-                      </option>
-                    ))}
-                  </select>
                 </div>
               </div>
 
