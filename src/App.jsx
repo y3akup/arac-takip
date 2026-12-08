@@ -89,6 +89,29 @@ const extractClockPart = (isoOrClockStr = '') => {
   return plainMatch ? plainMatch[1] : '';
 };
 
+const formatLocalDateIso = (dateObj) => {
+  const y = dateObj.getFullYear();
+  const m = String(dateObj.getMonth() + 1).padStart(2, '0');
+  const d = String(dateObj.getDate()).padStart(2, '0');
+  return `${y}-${m}-${d}`;
+};
+
+const getWeekdaysForDate = (dateIsoStr) => {
+  const [y, m, d] = String(dateIsoStr || '').split('-').map(Number);
+  const base = y && m && d ? new Date(y, m - 1, d) : new Date();
+  const jsDay = base.getDay(); // 0=Pazar, 1=Pzt ... 6=Cmt
+  const diffToMonday = jsDay === 0 ? -6 : 1 - jsDay;
+  const monday = new Date(base.getFullYear(), base.getMonth(), base.getDate() + diffToMonday);
+
+  const labels = ['Pzt', 'Sal', 'Çar', 'Per', 'Cum'];
+  return labels.map((label, idx) => {
+    const dt = new Date(monday.getFullYear(), monday.getMonth(), monday.getDate() + idx);
+    const iso = formatLocalDateIso(dt);
+    const shortDayMonth = `${String(dt.getDate()).padStart(2, '0')}.${String(dt.getMonth() + 1).padStart(2, '0')}`;
+    return { label, iso, shortDayMonth };
+  });
+};
+
 const INITIAL_VEHICLES = [
   { id: 'v-1', plate: '06 MKE 001', model: 'Skoda Octavia', current_km: 42500, capacity: 4, status: 'Müsait' },
   { id: 'v-2', plate: '06 MKE 002', model: 'Renault Megane', current_km: 38200, capacity: 4, status: 'Müsait' },
@@ -102,7 +125,7 @@ export default function App() {
   const [kmLogs, setKmLogs] = useState([]);
   const [loading, setLoading] = useState(true);
   const [cloudMode, setCloudMode] = useState(true);
-  const [selectedDate, setSelectedDate] = useState(() => new Date().toISOString().split('T')[0]);
+  const [selectedDate, setSelectedDate] = useState(() => formatLocalDateIso(new Date()));
   const [toast, setToast] = useState(null);
 
   const [joinTargetRes, setJoinTargetRes] = useState(null);
@@ -319,6 +342,8 @@ export default function App() {
   useEffect(() => {
     loadAllData();
   }, []);
+
+  const weekdays = useMemo(() => getWeekdaysForDate(selectedDate), [selectedDate]);
 
   const dayReservations = useMemo(() => {
     return reservations.filter((r) => extractDatePart(r.start_time) === selectedDate);
@@ -987,6 +1012,76 @@ export default function App() {
               <div className="text-right">
                 <span className="text-xs text-slate-500 block">Seçili Gün Sefer</span>
                 <span className="text-lg font-bold text-indigo-600">{dayReservations.length} Kayıt</span>
+              </div>
+            </div>
+
+            <div className="bg-white rounded-2xl p-4 shadow-sm border border-slate-200 space-y-2.5">
+              <div className="flex items-center justify-between gap-2">
+                <h2 className="font-bold text-slate-800 text-sm">
+                  Haftalık Araç Rezervasyon Durumu (Pazartesi – Cuma)
+                </h2>
+                <span className="text-[11px] text-slate-500">Güne tıklayarak seçin</span>
+              </div>
+              <div className="overflow-x-auto">
+                <table className="w-full text-xs border-collapse">
+                  <thead>
+                    <tr className="border-b border-slate-200 text-slate-600">
+                      <th className="text-left py-2 pr-2 font-bold">Araç</th>
+                      {weekdays.map((wd) => {
+                        const isSelected = wd.iso === selectedDate;
+                        return (
+                          <th key={wd.iso} className="text-center py-2 px-1.5 font-bold">
+                            <button
+                              type="button"
+                              onClick={() => setSelectedDate(wd.iso)}
+                              className={`w-full py-1 px-1.5 rounded-lg transition ${
+                                isSelected
+                                  ? 'bg-indigo-600 text-white'
+                                  : 'hover:bg-slate-100 text-slate-700'
+                              }`}
+                            >
+                              <div>{wd.label}</div>
+                              <div className={`text-[10px] ${isSelected ? 'text-indigo-100' : 'text-slate-400'}`}>
+                                {wd.shortDayMonth}
+                              </div>
+                            </button>
+                          </th>
+                        );
+                      })}
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-slate-100">
+                    {vehicles.map((v) => (
+                      <tr key={v.id}>
+                        <td className="py-2.5 pr-2 font-bold text-slate-800 whitespace-nowrap">
+                          <div>{v.plate}</div>
+                          <div className="text-[11px] font-normal text-slate-500">{v.model}</div>
+                        </td>
+                        {weekdays.map((wd) => {
+                          const count = reservations.filter(
+                            (r) => r.vehicle_id === v.id && extractDatePart(r.start_time) === wd.iso
+                          ).length;
+                          const hasRes = count > 0;
+                          return (
+                            <td key={`${v.id}-${wd.iso}`} className="py-2.5 px-1.5 text-center">
+                              <button
+                                type="button"
+                                onClick={() => setSelectedDate(wd.iso)}
+                                className={`inline-flex items-center justify-center px-2 py-1 rounded-md font-bold whitespace-nowrap ${
+                                  hasRes
+                                    ? 'bg-indigo-100 text-indigo-800 border border-indigo-200'
+                                    : 'bg-slate-100 text-slate-500'
+                                }`}
+                              >
+                                {hasRes ? `Var (${count})` : 'Yok'}
+                              </button>
+                            </td>
+                          );
+                        })}
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
               </div>
             </div>
 
