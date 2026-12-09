@@ -1,7 +1,7 @@
 import React, { useState, useEffect, useMemo } from 'react';
 import { createClient } from '@supabase/supabase-js';
 import {
-  Car, Calendar, Users, Gauge, Plus, Trash2, AlertCircle, ShieldCheck, LogIn, LogOut, UserCheck, X
+  Car, Calendar, Users, Gauge, Plus, Trash2, AlertCircle, ShieldCheck, LogIn, LogOut, UserCheck, X, Download
 } from 'lucide-react';
 
 const supabaseUrl =
@@ -99,7 +99,7 @@ const formatLocalDateIso = (dateObj) => {
 const getWeekdaysForDate = (dateIsoStr) => {
   const [y, m, d] = String(dateIsoStr || '').split('-').map(Number);
   const base = y && m && d ? new Date(y, m - 1, d) : new Date();
-  const jsDay = base.getDay(); // 0=Pazar, 1=Pzt ... 6=Cmt
+  const jsDay = base.getDay();
   const diffToMonday = jsDay === 0 ? -6 : 1 - jsDay;
   const monday = new Date(base.getFullYear(), base.getMonth(), base.getDate() + diffToMonday);
 
@@ -110,6 +110,29 @@ const getWeekdaysForDate = (dateIsoStr) => {
     const shortDayMonth = `${String(dt.getDate()).padStart(2, '0')}.${String(dt.getMonth() + 1).padStart(2, '0')}`;
     return { label, iso, shortDayMonth };
   });
+};
+
+const escapeCsvCell = (value) => {
+  const str = String(value ?? '');
+  return `"${str.replace(/"/g, '""')}"`;
+};
+
+const downloadCsvFile = (filename, headers, rows) => {
+  const csvLines = [
+    headers.map(escapeCsvCell).join(';'),
+    ...rows.map((row) => row.map(escapeCsvCell).join(';')),
+  ];
+  const blob = new Blob(['\uFEFF' + csvLines.join('\n')], {
+    type: 'text/csv;charset=utf-8;',
+  });
+  const url = URL.createObjectURL(blob);
+  const link = document.createElement('a');
+  link.href = url;
+  link.setAttribute('download', filename);
+  document.body.appendChild(link);
+  link.click();
+  document.body.removeChild(link);
+  URL.revokeObjectURL(url);
 };
 
 const INITIAL_VEHICLES = [
@@ -168,6 +191,37 @@ export default function App() {
   const showToast = (msg, type = 'success') => {
     setToast({ msg, type });
     setTimeout(() => setToast(null), 4000);
+  };
+
+  const weekdays = useMemo(() => getWeekdaysForDate(selectedDate), [selectedDate]);
+
+  const handleExportAdminReportCsv = () => {
+    if (!isAdmin) {
+      showToast('Rapor alma yetkisi yalnızca Admin kullanıcılarına açıktır.', 'error');
+      return;
+    }
+
+    const weekDates = new Set(weekdays.map((w) => w.iso));
+    const reportRows = reservations
+      .filter((r) => weekDates.has(extractDatePart(r.start_time)))
+      .map((r) => {
+        const names = parseNamesList(r.member_name);
+        const requesterName = names[0] || r.member_name || '';
+        const passengerCount = Number(r.seats_used) || names.length || 1;
+        return [
+          requesterName,
+          extractDatePart(r.start_time),
+          r.route_note || '-',
+          passengerCount,
+        ];
+      });
+
+    downloadCsvFile(
+      `arac-kullanim-raporu-${selectedDate}.csv`,
+      ['Aracı Alan Kişi', 'Tarih', 'Gittiği Yer', 'Gittiği Kişi Sayısı'],
+      reportRows
+    );
+    showToast('CSV raporu indirildi.');
   };
 
   const syncUserState = (userObj) => {
@@ -342,8 +396,6 @@ export default function App() {
   useEffect(() => {
     loadAllData();
   }, []);
-
-  const weekdays = useMemo(() => getWeekdaysForDate(selectedDate), [selectedDate]);
 
   const dayReservations = useMemo(() => {
     return reservations.filter((r) => extractDatePart(r.start_time) === selectedDate);
@@ -812,22 +864,34 @@ export default function App() {
       <header className="bg-slate-900 text-white px-4 py-4 sticky top-0 z-20 shadow">
         <div className="max-w-3xl mx-auto space-y-2.5">
           <div className="flex items-center justify-between gap-2">
-            <div className="flex items-center gap-2.5">
-              <div className="bg-indigo-600 p-2 rounded-xl">
+            <div className="flex items-center gap-2.5 min-w-0">
+              <div className="bg-indigo-600 p-2 rounded-xl shrink-0">
                 <Car className="w-5 h-5 text-white" />
               </div>
-              <div>
-                <h1 className="font-bold text-base leading-tight">Departman Araç & Koltuk Takip</h1>
-                <p className="text-xs text-slate-400">4 Kişilik Kapasite • Ortak Havuz</p>
+              <div className="min-w-0">
+                <h1 className="font-bold text-base leading-tight truncate">Departman Araç & Koltuk Takip</h1>
+                <p className="text-xs text-slate-400 truncate">4 Kişilik Kapasite • Ortak Havuz</p>
               </div>
             </div>
-            <span
-              className={`text-xs px-2.5 py-1 rounded-full font-medium shrink-0 ${
-                cloudMode ? 'bg-emerald-500/20 text-emerald-300' : 'bg-amber-500/20 text-amber-300'
-              }`}
-            >
-              {cloudMode ? '● Canlı Bulut' : '● Yerel Mod'}
-            </span>
+            <div className="flex items-center gap-2 shrink-0">
+              {isAdmin && (
+                <button
+                  type="button"
+                  onClick={handleExportAdminReportCsv}
+                  className="inline-flex items-center gap-1 bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-semibold px-2.5 py-1.5 rounded-lg"
+                >
+                  <Download className="w-3.5 h-3.5" />
+                  <span>Rapor Al (.CSV)</span>
+                </button>
+              )}
+              <span
+                className={`text-xs px-2.5 py-1 rounded-full font-medium shrink-0 ${
+                  cloudMode ? 'bg-emerald-500/20 text-emerald-300' : 'bg-amber-500/20 text-amber-300'
+                }`}
+              >
+                {cloudMode ? '● Canlı Bulut' : '● Yerel Mod'}
+              </span>
+            </div>
           </div>
 
           <div className="flex items-center justify-between gap-2 bg-slate-800/90 rounded-xl px-3 py-2 text-xs">
