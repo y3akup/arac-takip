@@ -154,6 +154,12 @@ export default function App() {
   const [joinTargetRes, setJoinTargetRes] = useState(null);
   const [joinSelectedMember, setJoinSelectedMember] = useState('');
 
+  const [showReportModal, setShowReportModal] = useState(false);
+  const [reportRange, setReportRange] = useState(() => {
+    const today = formatLocalDateIso(new Date());
+    return { startDate: today, endDate: today };
+  });
+
   const [currentUser, setCurrentUser] = useState(() => {
     try {
       return JSON.parse(localStorage.getItem('filo_active_user') || 'null');
@@ -195,15 +201,41 @@ export default function App() {
 
   const weekdays = useMemo(() => getWeekdaysForDate(selectedDate), [selectedDate]);
 
-  const handleExportAdminReportCsv = () => {
+  const openReportModal = () => {
+    if (!isAdmin) {
+      showToast('Rapor alma yetkisi yalnızca Admin kullanıcılarına açıktır.', 'error');
+      return;
+    }
+    const weekStart = weekdays[0]?.iso || selectedDate;
+    const weekEnd = weekdays[weekdays.length - 1]?.iso || selectedDate;
+    setReportRange({ startDate: weekStart, endDate: weekEnd });
+    setShowReportModal(true);
+  };
+
+  const handleConfirmReportRangeCsv = (e) => {
+    e.preventDefault();
     if (!isAdmin) {
       showToast('Rapor alma yetkisi yalnızca Admin kullanıcılarına açıktır.', 'error');
       return;
     }
 
-    const weekDates = new Set(weekdays.map((w) => w.iso));
+    const { startDate, endDate } = reportRange;
+    if (!startDate || !endDate) {
+      showToast('Lütfen başlangıç ve bitiş tarihlerini seçin.', 'error');
+      return;
+    }
+
+    if (endDate < startDate) {
+      showToast('Bitiş tarihi başlangıç tarihinden önce olamaz.', 'error');
+      return;
+    }
+
     const reportRows = reservations
-      .filter((r) => weekDates.has(extractDatePart(r.start_time)))
+      .filter((r) => {
+        const resDate = extractDatePart(r.start_time);
+        return resDate >= startDate && resDate <= endDate;
+      })
+      .sort((a, b) => String(a.start_time || '').localeCompare(String(b.start_time || '')))
       .map((r) => {
         const names = parseNamesList(r.member_name);
         const requesterName = names[0] || r.member_name || '';
@@ -217,11 +249,12 @@ export default function App() {
       });
 
     downloadCsvFile(
-      `arac-kullanim-raporu-${selectedDate}.csv`,
+      `arac-kullanim-raporu-${startDate}-${endDate}.csv`,
       ['Aracı Alan Kişi', 'Tarih', 'Gittiği Yer', 'Gittiği Kişi Sayısı'],
       reportRows
     );
-    showToast('CSV raporu indirildi.');
+    setShowReportModal(false);
+    showToast(`${startDate} – ${endDate} aralığı için ${reportRows.length} kayıtlı CSV raporu indirildi.`);
   };
 
   const syncUserState = (userObj) => {
@@ -877,7 +910,7 @@ export default function App() {
               {isAdmin && (
                 <button
                   type="button"
-                  onClick={handleExportAdminReportCsv}
+                  onClick={openReportModal}
                   className="inline-flex items-center gap-1 bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-semibold px-2.5 py-1.5 rounded-lg"
                 >
                   <Download className="w-3.5 h-3.5" />
@@ -1004,6 +1037,67 @@ export default function App() {
             <AlertCircle className="w-4 h-4 shrink-0" />
             <span>{toast.msg}</span>
           </div>
+        </div>
+      )}
+
+      {showReportModal && isAdmin && (
+        <div className="fixed inset-0 bg-slate-950/60 z-30 flex items-center justify-center p-4">
+          <form
+            onSubmit={handleConfirmReportRangeCsv}
+            className="bg-white rounded-2xl p-5 max-w-sm w-full shadow-xl border border-slate-200 space-y-4"
+          >
+            <div className="flex items-center justify-between">
+              <h3 className="font-bold text-slate-900 text-sm">Rapor Tarih Aralığı Seçin</h3>
+              <button
+                type="button"
+                onClick={() => setShowReportModal(false)}
+                className="text-slate-400 hover:text-slate-700"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <div className="space-y-3">
+              <div>
+                <label className="text-xs font-medium text-slate-600">Başlangıç Tarihi</label>
+                <input
+                  type="date"
+                  value={reportRange.startDate}
+                  onChange={(e) => setReportRange((prev) => ({ ...prev, startDate: e.target.value }))}
+                  required
+                  className="w-full mt-1 rounded-xl border border-slate-200 bg-slate-50 px-3 py-2 text-sm"
+                />
+              </div>
+
+              <div>
+                <label className="text-xs font-medium text-slate-600">Bitiş Tarihi</label>
+                <input
+                  type="date"
+                  value={reportRange.endDate}
+                  min={reportRange.startDate}
+                  onChange={(e) => setReportRange((prev) => ({ ...prev, endDate: e.target.value }))}
+                  required
+                  className="w-full mt-1 rounded-xl border border-slate-200 bg-slate-50 px-3 py-2 text-sm"
+                />
+              </div>
+            </div>
+
+            <div className="flex items-center gap-2">
+              <button
+                type="button"
+                onClick={() => setShowReportModal(false)}
+                className="flex-1 bg-slate-100 hover:bg-slate-200 text-slate-700 font-semibold py-2 rounded-xl text-xs"
+              >
+                İptal
+              </button>
+              <button
+                type="submit"
+                className="flex-1 bg-indigo-600 hover:bg-indigo-700 text-white font-semibold py-2 rounded-xl text-xs"
+              >
+                .CSV İndir
+              </button>
+            </div>
+          </form>
         </div>
       )}
 
