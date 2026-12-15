@@ -230,6 +230,13 @@ export default function App() {
       return;
     }
 
+    const memberUnitMap = new Map(
+      members.map((m) => [normalizeTr(m.full_name || ''), (m.unit || '').trim()])
+    );
+    const vehiclePlateMap = new Map(
+      vehicles.map((v) => [String(v.id), (v.plate || '').trim()])
+    );
+
     const reportRows = reservations
       .filter((r) => {
         const resDate = extractDatePart(r.start_time);
@@ -239,9 +246,13 @@ export default function App() {
       .map((r) => {
         const names = parseNamesList(r.member_name);
         const requesterName = names[0] || r.member_name || '';
+        const unitName = memberUnitMap.get(normalizeTr(requesterName)) || '-';
+        const vehiclePlate = vehiclePlateMap.get(String(r.vehicle_id)) || '-';
         const passengerCount = Number(r.seats_used) || names.length || 1;
         return [
           requesterName,
+          unitName,
+          vehiclePlate,
           extractDatePart(r.start_time),
           r.route_note || '-',
           passengerCount,
@@ -250,7 +261,7 @@ export default function App() {
 
     downloadCsvFile(
       `arac-kullanim-raporu-${startDate}-${endDate}.csv`,
-      ['Aracı Alan Kişi', 'Tarih', 'Gittiği Yer', 'Gittiği Kişi Sayısı'],
+      ['Aracı Alan Kişi', 'Bölüm', 'Araç Plakası', 'Tarih', 'Gittiği Yer', 'Gittiği Kişi Sayısı'],
       reportRows
     );
     setShowReportModal(false);
