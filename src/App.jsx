@@ -1,1812 +1,1010 @@
 import React, { useState, useEffect, useMemo } from 'react';
-import { createClient } from '@supabase/supabase-js';
+import { supabase } from './supabaseClient';
 import {
-  Car, Calendar, Users, Gauge, Plus, Trash2, AlertCircle, ShieldCheck, LogIn, LogOut, UserCheck, X, Download
+  Award, CheckCircle2, ClipboardCheck, Download, Edit3, FileSpreadsheet,
+  LogOut, Plus, Printer, Search, ShieldCheck, Trash2, UserPlus, Users, X,
+  BarChart3, Layers, AlertCircle, Check
 } from 'lucide-react';
 
-const supabaseUrl =
-  import.meta.env.VITE_SUPABASE_URL || 'https://gnkqhgwecckpnbmplfqi.supabase.co';
-const supabaseAnonKey =
-  import.meta.env.VITE_SUPABASE_ANON_KEY ||
-  'sb_publishable_s8kFm1IzkxT2qtz2lTA09g_a0DIYiEY';
+const CRITERIA = [
+  { id: 1, step: 'PLANLA', text: 'Problemin tanımında kullanılan 5N1K aracındaki soruların cevabı uygun mu?', max: 10 },
+  { id: 2, step: 'PLANLA', text: 'Problem tanımı skeç ve görsellerle desteklenmiş mi?', max: 4 },
+  { id: 3, step: 'PLANLA', text: 'Oluşan israf / kayıba yönelik güvenlik/maliyet/kalite hesaplamaları, tanımlarıyla birlikte doğru yazılmış mı?', max: 3 },
+  { id: 4, step: 'PLANLA', text: 'Problemin tüm olası alt problemleri belirlenip probleme etkilerinin olup olmadığı sorulmuş mu?', max: 3 },
+  { id: 5, step: 'PLANLA', text: 'Kök neden analizinde belirlenen nedenler neden analizi/balık kılçığı metotu ile doğrulanarak, nihai kök neden/nedenlere ulaşılmış mı?', max: 10 },
+  { id: 6, step: 'PLANLA', text: 'Problemin çözümüne yönelik ölçülebilir, açıklanabilir, ulaşılabilir net bir hedef verilmiş mi?', max: 5 },
+  { id: 7, step: 'PLANLA', text: 'Genel anlamda Planlama Adımı görsel takip edilebilirlik açısından uygun mu?', max: 5 },
+  { id: 8, step: 'UYGULA', text: 'Kök neden/nedenler için belirlenen karşı önlemlerin nasıl uygulandığı açıklanmış mı?', max: 10 },
+  { id: 9, step: 'UYGULA', text: 'Alınan karşı önlem/önlemler skeç ve görseller ile desteklenmiş mi?', max: 10 },
+  { id: 10, step: 'UYGULA', text: 'Uygulama maliyeti hesaplanmış mı?', max: 5 },
+  { id: 11, step: 'UYGULA', text: 'Uygulama Adımı görsel takip edilebilirlik açısından uygun mu?', max: 5 },
+  { id: 12, step: 'KONTROL ET', text: 'Faaliyetlerin sonucu problemin gidişat grafik ile gösterilmiş mi?', max: 5 },
+  { id: 13, step: 'KONTROL ET', text: 'Maliyet-Kazanım hesabı doğru bir şekilde yapılmış mı?', max: 5 },
+  { id: 14, step: 'KONTROL ET', text: 'Genel anlamda kontrol adımı görsel takip edilebilirlik açısından uygun mu?', max: 5 },
+  { id: 15, step: 'ÖNLEM AL', text: 'Problemin gelecek projelerde/ürünlerde çıkmamasını garanti edecek önlemler alınmış mı?', max: 5 },
+  { id: 16, step: 'ÖNLEM AL', text: 'Uygulanan çözümler ve sürdürebilirlik faaliyetleri birlikte değerlendirildiğinde etkin mi?', max: 5 },
+  { id: 17, step: 'ÖNLEM AL', text: 'Genel anlamda Önlem adımı görsel takip edilebilirlik açısından uygun mu?', max: 5 },
+];
 
-const supabase = createClient(supabaseUrl, supabaseAnonKey);
-
-const DEFAULT_CAPACITY = 4;
-const ADMIN_PASSWORD = import.meta.env.VITE_ADMIN_PASSWORD || 'Ankara90!';
-
-const normalizeTr = (text = '') =>
-  text
-    .toString()
-    .trim()
-    .toLocaleLowerCase('tr')
-    .replace(/ğ/g, 'g')
-    .replace(/ü/g, 'u')
-    .replace(/ş/g, 's')
-    .replace(/ı/g, 'i')
-    .replace(/i̇/g, 'i')
-    .replace(/ö/g, 'o')
-    .replace(/ç/g, 'c');
-
-const parseNamesList = (memberNameStr = '') =>
-  String(memberNameStr)
-    .split(',')
-    .map((n) => n.trim())
-    .filter(Boolean);
-
-const hasDuplicateName = (memberNameStr = '', candidateName = '') => {
-  const existingNorms = parseNamesList(memberNameStr).map((n) => normalizeTr(n));
-  return existingNorms.includes(normalizeTr(candidateName));
-};
-
-const hasDuplicateInArray = (nameArr = []) => {
-  const seen = new Set();
-  for (const raw of nameArr) {
-    const clean = String(raw || '').trim();
-    if (!clean) continue;
-    const norm = normalizeTr(clean);
-    if (seen.has(norm)) return clean;
-    seen.add(norm);
-  }
-  return null;
-};
-
-const getMemberExpectedPassword = (fullName = '') => {
-  const parts = fullName
-    .trim()
-    .split(/\s+/)
-    .map((p) => normalizeTr(p).replace(/[^a-z0-9]/g, ''))
-    .filter(Boolean);
-
-  if (parts.length === 0) return '';
-
-  const firstName = parts[0];
-  if (firstName.length >= 5) {
-    return firstName.slice(0, 5);
-  }
-
-  const remainingParts = parts.slice(1).join('');
-  return (firstName + remainingParts).slice(0, 5);
-};
-
-const clockToMinutes = (clockStr = '') => {
-  const match = clockStr.match(/(\d{2}):(\d{2})/);
-  if (!match) return null;
-  return Number(match[1]) * 60 + Number(match[2]);
-};
-
-const extractDatePart = (isoOrDateStr = '') => {
-  const match = String(isoOrDateStr).match(/^(\d{4}-\d{2}-\d{2})/);
-  return match ? match[1] : '';
-};
-
-const extractClockPart = (isoOrClockStr = '') => {
-  const tMatch = String(isoOrClockStr).match(/T(\d{2}:\d{2})/);
-  if (tMatch) return tMatch[1];
-  const spaceMatch = String(isoOrClockStr).match(/\s(\d{2}:\d{2})/);
-  if (spaceMatch) return spaceMatch[1];
-  const plainMatch = String(isoOrClockStr).match(/^(\d{2}:\d{2})/);
-  return plainMatch ? plainMatch[1] : '';
-};
-
-const formatLocalDateIso = (dateObj) => {
-  const y = dateObj.getFullYear();
-  const m = String(dateObj.getMonth() + 1).padStart(2, '0');
-  const d = String(dateObj.getDate()).padStart(2, '0');
-  return `${y}-${m}-${d}`;
-};
-
-const getWeekdaysForDate = (dateIsoStr) => {
-  const [y, m, d] = String(dateIsoStr || '').split('-').map(Number);
-  const base = y && m && d ? new Date(y, m - 1, d) : new Date();
-  const jsDay = base.getDay();
-  const diffToMonday = jsDay === 0 ? -6 : 1 - jsDay;
-  const monday = new Date(base.getFullYear(), base.getMonth(), base.getDate() + diffToMonday);
-
-  const labels = ['Pzt', 'Sal', 'Çar', 'Per', 'Cum'];
-  return labels.map((label, idx) => {
-    const dt = new Date(monday.getFullYear(), monday.getMonth(), monday.getDate() + idx);
-    const iso = formatLocalDateIso(dt);
-    const shortDayMonth = `${String(dt.getDate()).padStart(2, '0')}.${String(dt.getMonth() + 1).padStart(2, '0')}`;
-    return { label, iso, shortDayMonth };
-  });
-};
-
-const escapeCsvCell = (value) => {
-  const str = String(value ?? '');
-  return `"${str.replace(/"/g, '""')}"`;
-};
-
-const downloadCsvFile = (filename, headers, rows) => {
-  const csvLines = [
-    headers.map(escapeCsvCell).join(';'),
-    ...rows.map((row) => row.map(escapeCsvCell).join(';')),
-  ];
-  const blob = new Blob(['\uFEFF' + csvLines.join('\n')], {
-    type: 'text/csv;charset=utf-8;',
-  });
-  const url = URL.createObjectURL(blob);
-  const link = document.createElement('a');
-  link.href = url;
-  link.setAttribute('download', filename);
-  document.body.appendChild(link);
-  link.click();
-  document.body.removeChild(link);
-  URL.revokeObjectURL(url);
-};
-
-const INITIAL_VEHICLES = [
-  { id: 'v-1', plate: '06 MKE 001', model: 'Skoda Octavia', current_km: 42500, capacity: 4, status: 'Müsait' },
-  { id: 'v-2', plate: '06 MKE 002', model: 'Renault Megane', current_km: 38200, capacity: 4, status: 'Müsait' },
+const PUKO_GROUPS = [
+  { key: 'PLANLA', title: '1. ADIM: PLANLA (PLAN)', max: 40 },
+  { key: 'UYGULA', title: '2. ADIM: UYGULA (DO)', max: 30 },
+  { key: 'KONTROL ET', title: '3. ADIM: KONTROL ET (CHECK)', max: 15 },
+  { key: 'ÖNLEM AL', title: '4. ADIM: ÖNLEM AL (ACT)', max: 15 },
 ];
 
 export default function App() {
-  const [activeTab, setActiveTab] = useState('calendar');
-  const [vehicles, setVehicles] = useState([]);
-  const [members, setMembers] = useState([]);
-  const [reservations, setReservations] = useState([]);
-  const [kmLogs, setKmLogs] = useState([]);
-  const [loading, setLoading] = useState(true);
-  const [cloudMode, setCloudMode] = useState(true);
-  const [selectedDate, setSelectedDate] = useState(() => formatLocalDateIso(new Date()));
-  const [toast, setToast] = useState(null);
-
-  const [joinTargetRes, setJoinTargetRes] = useState(null);
-  const [joinSelectedMember, setJoinSelectedMember] = useState('');
-
-  const [showReportModal, setShowReportModal] = useState(false);
-  const [reportRange, setReportRange] = useState(() => {
-    const today = formatLocalDateIso(new Date());
-    return { startDate: today, endDate: today };
-  });
-
   const [currentUser, setCurrentUser] = useState(() => {
-    try {
-      return JSON.parse(localStorage.getItem('filo_active_user') || 'null');
-    } catch {
-      return null;
-    }
+    const saved = localStorage.getItem('kaizen_session');
+    return saved ? JSON.parse(saved) : null;
   });
-  const [loginNameInput, setLoginNameInput] = useState('');
-  const [loginPasswordInput, setLoginPasswordInput] = useState('');
-  const [showLoginBox, setShowLoginBox] = useState(false);
+  const [loginUser, setLoginUser] = useState('');
+  const [loginPass, setLoginPass] = useState('');
+  const [loginError, setLoginError] = useState('');
+  const [loading, setLoading] = useState(false);
 
-  const [resForm, setResForm] = useState({
-    vehicle_id: '',
-    passenger_names: [''],
-    start_clock: '09:00',
-    end_clock: '12:00',
-    seats: 1,
-    route_note: '',
-  });
+  const [activeTab, setActiveTab] = useState('form');
+  const [users, setUsers] = useState([]);
+  const [evaluations, setEvaluations] = useState([]);
 
-  const [kmForm, setKmForm] = useState({
-    vehicle_id: '',
-    driver_name: '',
-    start_km: '',
-    end_km: '',
-    route_note: '',
-  });
+  // Değerlendirme Formu State
+  const [kaizenNo, setKaizenNo] = useState('');
+  const [kaizenLeader, setKaizenLeader] = useState('');
+  const [department, setDepartment] = useState('');
+  const [notes, setNotes] = useState('');
+  const [scores, setScores] = useState(() => Object.fromEntries(CRITERIA.map(c => [c.id, 0])));
+  const [savingForm, setSavingForm] = useState(false);
+  const [formMsg, setFormMsg] = useState('');
 
-  const [newVehicle, setNewVehicle] = useState({ plate: '', model: '', current_km: '', capacity: 4 });
-  const [newMember, setNewMember] = useState({ full_name: '', unit: '', role: 'member' });
-  const [bulkMembers, setBulkMembers] = useState('');
+  // Rapor & Sertifika State
+  const [searchTerm, setSearchTerm] = useState('');
+  const [filterStatus, setFilterStatus] = useState('ALL'); // ALL | PASSED | FAILED
+  const [certificateData, setCertificateData] = useState(null);
 
-  const isAdmin = currentUser?.role === 'admin';
+  // Admin Kullanıcı Yönetimi State
+  const [newUser, setNewUser] = useState({ username: '', password: '', full_name: '', department: '', role: 'juri' });
+  const [bulkText, setBulkText] = useState('');
+  const [editingUser, setEditingUser] = useState(null);
 
-  const showToast = (msg, type = 'success') => {
-    setToast({ msg, type });
-    setTimeout(() => setToast(null), 4000);
+  useEffect(() => {
+    if (currentUser) fetchAllData();
+  }, [currentUser]);
+
+  const fetchAllData = async () => {
+    setLoading(true);
+    const [uRes, eRes] = await Promise.all([
+      supabase.from('kaizen_users').select('*').order('created_at', { ascending: true }),
+      supabase.from('kaizen_evaluations').select('*').order('created_at', { ascending: false })
+    ]);
+    if (uRes.data) setUsers(uRes.data);
+    if (eRes.data) setEvaluations(eRes.data);
+    setLoading(false);
   };
 
-  const weekdays = useMemo(() => getWeekdaysForDate(selectedDate), [selectedDate]);
-
-  const openReportModal = () => {
-    if (!isAdmin) {
-      showToast('Rapor alma yetkisi yalnızca Admin kullanıcılarına açıktır.', 'error');
-      return;
-    }
-    const weekStart = weekdays[0]?.iso || selectedDate;
-    const weekEnd = weekdays[weekdays.length - 1]?.iso || selectedDate;
-    setReportRange({ startDate: weekStart, endDate: weekEnd });
-    setShowReportModal(true);
-  };
-
-  const handleConfirmReportRangeCsv = (e) => {
+  const handleLogin = async (e) => {
     e.preventDefault();
-    if (!isAdmin) {
-      showToast('Rapor alma yetkisi yalnızca Admin kullanıcılarına açıktır.', 'error');
+    setLoginError('');
+    setLoading(true);
+    const { data, error } = await supabase
+      .from('kaizen_users')
+      .select('*')
+      .eq('username', loginUser.trim())
+      .eq('password', loginPass.trim())
+      .single();
+
+    setLoading(false);
+    if (error || !data) {
+      setLoginError('Kullanıcı adı veya şifre hatalı!');
       return;
     }
-
-    const { startDate, endDate } = reportRange;
-    if (!startDate || !endDate) {
-      showToast('Lütfen başlangıç ve bitiş tarihlerini seçin.', 'error');
-      return;
-    }
-
-    if (endDate < startDate) {
-      showToast('Bitiş tarihi başlangıç tarihinden önce olamaz.', 'error');
-      return;
-    }
-
-    const memberUnitMap = new Map(
-      members.map((m) => [normalizeTr(m.full_name || ''), (m.unit || '').trim()])
-    );
-    const vehiclePlateMap = new Map(
-      vehicles.map((v) => [String(v.id), (v.plate || '').trim()])
-    );
-
-    const reportRows = reservations
-      .filter((r) => {
-        const resDate = extractDatePart(r.start_time);
-        return resDate >= startDate && resDate <= endDate;
-      })
-      .sort((a, b) => String(a.start_time || '').localeCompare(String(b.start_time || '')))
-      .map((r) => {
-        const names = parseNamesList(r.member_name);
-        const requesterName = names[0] || r.member_name || '';
-        const unitName = memberUnitMap.get(normalizeTr(requesterName)) || '-';
-        const vehiclePlate = vehiclePlateMap.get(String(r.vehicle_id)) || '-';
-        const passengerCount = Number(r.seats_used) || names.length || 1;
-        return [
-          requesterName,
-          unitName,
-          vehiclePlate,
-          extractDatePart(r.start_time),
-          r.route_note || '-',
-          passengerCount,
-        ];
-      });
-
-    downloadCsvFile(
-      `arac-kullanim-raporu-${startDate}-${endDate}.csv`,
-      ['Aracı Alan Kişi', 'Bölüm', 'Araç Plakası', 'Tarih', 'Gittiği Yer', 'Gittiği Kişi Sayısı'],
-      reportRows
-    );
-    setShowReportModal(false);
-    showToast(`${startDate} – ${endDate} aralığı için ${reportRows.length} kayıtlı CSV raporu indirildi.`);
-  };
-
-  const syncUserState = (userObj) => {
-    setCurrentUser(userObj);
-    if (userObj) {
-      localStorage.setItem('filo_active_user', JSON.stringify(userObj));
-      setResForm((prev) => {
-        const nextNames = [...(prev.passenger_names || [''])];
-        if (!nextNames[0]) nextNames[0] = userObj.full_name;
-        return { ...prev, passenger_names: nextNames };
-      });
-      setKmForm((prev) => ({ ...prev, driver_name: userObj.full_name }));
-    } else {
-      localStorage.removeItem('filo_active_user');
-    }
-  };
-
-  const handleSeatCountChange = (nextSeatCount) => {
-    const count = Math.max(1, Number(nextSeatCount) || 1);
-    setResForm((prev) => {
-      const currentArr = Array.isArray(prev.passenger_names) ? prev.passenger_names : [''];
-      const resized = Array.from({ length: count }, (_, idx) => currentArr[idx] || '');
-      return {
-        ...prev,
-        seats: count,
-        passenger_names: resized,
-      };
-    });
-  };
-
-  const handlePassengerSlotChange = (slotIndex, selectedName) => {
-    setResForm((prev) => {
-      const updatedSlots = Array.from({ length: prev.seats || 1 }, (_, idx) =>
-        idx === slotIndex ? selectedName : (prev.passenger_names?.[idx] || '')
-      );
-      return {
-        ...prev,
-        passenger_names: updatedSlots,
-      };
-    });
-  };
-
-  const handleLogin = (selectedFullName = '') => {
-    const rawName = (selectedFullName || loginNameInput).trim();
-    const enteredPass = loginPasswordInput.trim();
-
-    if (!rawName) {
-      showToast('Lütfen kullanıcı adınızı yazın veya listeden seçin.', 'error');
-      return;
-    }
-
-    if (!enteredPass) {
-      showToast('Lütfen giriş şifresini girin.', 'error');
-      return;
-    }
-
-    const queryNorm = normalizeTr(rawName);
-    const foundMember = members.find((m) => normalizeTr(m.full_name || '') === queryNorm);
-    const resolvedName = foundMember ? foundMember.full_name : rawName;
-    const resolvedRole = foundMember
-      ? foundMember.role === 'admin'
-        ? 'admin'
-        : 'member'
-      : enteredPass === ADMIN_PASSWORD
-      ? 'admin'
-      : 'member';
-
-    if (resolvedRole === 'admin') {
-      if (enteredPass !== ADMIN_PASSWORD) {
-        showToast('Giriş şifresi hatalı.', 'error');
-        return;
-      }
-    } else {
-      const expectedMemberPass = getMemberExpectedPassword(resolvedName);
-      if (normalizeTr(enteredPass) !== expectedMemberPass) {
-        showToast('Giriş şifresi hatalı.', 'error');
-        return;
-      }
-    }
-
-    const activeObj = {
-      id: foundMember ? foundMember.id : `u-${Date.now()}`,
-      full_name: resolvedName,
-      unit: foundMember?.unit || 'Ekip',
-      role: resolvedRole,
-    };
-
-    syncUserState(activeObj);
-    setLoginNameInput('');
-    setLoginPasswordInput('');
-    setShowLoginBox(false);
-    showToast(
-      `${activeObj.full_name} olarak giriş yapıldı (${resolvedRole === 'admin' ? 'Admin Yetkili' : 'Standart Kullanıcı'}).`
-    );
+    setCurrentUser(data);
+    localStorage.setItem('kaizen_session', JSON.stringify(data));
   };
 
   const handleLogout = () => {
-    syncUserState(null);
-    setLoginPasswordInput('');
-    showToast('Çıkış yapıldı.');
+    setCurrentUser(null);
+    localStorage.removeItem('kaizen_session');
+    setLoginUser('');
+    setLoginPass('');
   };
 
-  const loadAllData = async () => {
-    setLoading(true);
-    try {
-      const [vRes, mRes, rRes, kRes] = await Promise.all([
-        supabase.from('vehicles').select('*').order('created_at', { ascending: true }),
-        supabase.from('team_members').select('*').order('full_name', { ascending: true }),
-        supabase.from('reservations').select('*').order('start_time', { ascending: true }),
-        supabase.from('km_logs').select('*').order('created_at', { ascending: false }),
-      ]);
+  const handleKaizenNoBlur = () => {
+    const cleanNo = kaizenNo.trim().toUpperCase();
+    if (!cleanNo) return;
+    setKaizenNo(cleanNo);
 
-      if (vRes.error) throw vRes.error;
-      if (mRes.error) throw mRes.error;
-      if (rRes.error) throw rRes.error;
-      if (kRes.error) throw kRes.error;
+    const existingAny = evaluations.find(e => e.kaizen_no === cleanNo);
+    if (existingAny) {
+      if (!kaizenLeader) setKaizenLeader(existingAny.kaizen_leader);
+      if (!department) setDepartment(existingAny.department || '');
+    }
 
-      const loadedVehicles = (vRes.data || []).map((v) => ({
-        ...v,
-        capacity: Number(v.capacity) || DEFAULT_CAPACITY,
-      }));
-      const loadedMembers = mRes.data || [];
-
-      setVehicles(loadedVehicles);
-      setMembers(loadedMembers);
-      setReservations(rRes.data || []);
-      setKmLogs(kRes.data || []);
-      setCloudMode(true);
-
-      if (currentUser) {
-        const matched = loadedMembers.find(
-          (m) => normalizeTr(m.full_name || '') === normalizeTr(currentUser.full_name || '')
-        );
-        if (matched) {
-          syncUserState({
-            id: matched.id,
-            full_name: matched.full_name,
-            unit: matched.unit || 'Ekip',
-            role: matched.role === 'admin' ? 'admin' : 'member',
-          });
-        }
-      }
-
-      if (loadedVehicles.length > 0 && !resForm.vehicle_id) {
-        setResForm((prev) => ({ ...prev, vehicle_id: loadedVehicles[0].id }));
-        setKmForm((prev) => ({
-          ...prev,
-          vehicle_id: loadedVehicles[0].id,
-          start_km: String(loadedVehicles[0].current_km || 0),
-        }));
-      }
-    } catch (err) {
-      setCloudMode(false);
-      showToast('Supabase hatası: ' + (err?.message || JSON.stringify(err)), 'error');
-      const localV = JSON.parse(localStorage.getItem('filo_vehicles') || 'null') || INITIAL_VEHICLES;
-      const localM = JSON.parse(localStorage.getItem('filo_members') || '[]');
-      const localR = JSON.parse(localStorage.getItem('filo_reservations') || '[]');
-      const localK = JSON.parse(localStorage.getItem('filo_km_logs') || '[]');
-      setVehicles(localV);
-      setMembers(localM);
-      setReservations(localR);
-      setKmLogs(localK);
-      if (localV.length > 0) {
-        setResForm((prev) => ({ ...prev, vehicle_id: localV[0].id }));
-        setKmForm((prev) => ({ ...prev, vehicle_id: localV[0].id, start_km: String(localV[0].current_km || 0) }));
-      }
-    } finally {
-      setLoading(false);
+    const myExisting = evaluations.find(
+      e => e.kaizen_no === cleanNo && e.evaluator_username === currentUser.username
+    );
+    if (myExisting) {
+      setScores(myExisting.scores);
+      setNotes(myExisting.notes || '');
+      setFormMsg('Bu Kaizen için daha önce girdiğiniz puanlar yüklendi. Güncelleyip kaydedebilirsiniz.');
     }
   };
 
-  useEffect(() => {
-    loadAllData();
-  }, []);
+  const totalScore = useMemo(
+    () => Object.values(scores).reduce((acc, val) => acc + (Number(val) || 0), 0),
+    [scores]
+  );
 
-  const dayReservations = useMemo(() => {
-    return reservations.filter((r) => extractDatePart(r.start_time) === selectedDate);
-  }, [reservations, selectedDate]);
-
-  const hasTimeOverlap = (resItem, dateStr, startMin, endMin) => {
-    if (resItem.vehicle_id !== resForm.vehicle_id) return false;
-    if (extractDatePart(resItem.start_time) !== dateStr) return false;
-
-    const rStartMin = clockToMinutes(extractClockPart(resItem.start_time));
-    const rEndMin = clockToMinutes(extractClockPart(resItem.end_time));
-
-    if (rStartMin === null || rEndMin === null) return true;
-    return startMin < rEndMin && endMin > rStartMin;
-  };
-
-  const handleAddReservation = async (e) => {
+  const handleSaveEvaluation = async (e) => {
     e.preventDefault();
-    const requested = Number(resForm.seats) || 1;
-    const slots = Array.from({ length: requested }, (_, idx) =>
-      String(resForm.passenger_names?.[idx] || '').trim()
-    );
-
-    if (!resForm.vehicle_id) {
-      showToast('Lütfen araç seçin.', 'error');
+    if (!kaizenNo.trim() || !kaizenLeader.trim()) {
+      alert('Lütfen Kaizen No ve Kaizen Lideri alanlarını doldurun.');
       return;
     }
 
-    const emptySlotIndex = slots.findIndex((name) => !name);
-    if (emptySlotIndex !== -1) {
-      showToast(`Lütfen ${emptySlotIndex + 1}. yolcu için ekip listesinden isim seçin.`, 'error');
-      return;
-    }
-
-    const dupName = hasDuplicateInArray(slots);
-    if (dupName) {
-      showToast(`${dupName} aynı rezervasyonda birden fazla kez seçilemez.`, 'error');
-      return;
-    }
-
-    const startMin = clockToMinutes(resForm.start_clock);
-    const endMin = clockToMinutes(resForm.end_clock);
-
-    if (startMin === null || endMin === null || endMin <= startMin) {
-      showToast('Bitiş saati başlangıçtan sonra olmalıdır.', 'error');
-      return;
-    }
-
-    const overlapping = reservations.filter((r) =>
-      hasTimeOverlap(r, selectedDate, startMin, endMin)
-    );
-
-    if (overlapping.length > 0) {
-      showToast(
-        'Bu araçta seçilen saat aralığıyla çakışan bir rezervasyon var. Boş koltuk varsa "+ Boş Koltuğa Katıl" kullanın.',
-        'error'
-      );
-      return;
-    }
-
-    const vehicle = vehicles.find((v) => v.id === resForm.vehicle_id);
-    const capacity = Number(vehicle?.capacity) || DEFAULT_CAPACITY;
-
-    if (requested > capacity) {
-      showToast(`Bu araçta en fazla ${capacity} koltuk seçilebilir.`, 'error');
-      return;
-    }
-
-    const startIso = `${selectedDate}T${resForm.start_clock}:00`;
-    const endIso = `${selectedDate}T${resForm.end_clock}:00`;
-    const joinedPassengerNames = slots.join(', ');
+    setSavingForm(true);
+    setFormMsg('');
 
     const payload = {
-      vehicle_id: resForm.vehicle_id,
-      member_name: joinedPassengerNames,
-      start_time: startIso,
-      end_time: endIso,
-      seats_used: requested,
-      route_note: resForm.route_note.trim(),
-      status: 'Planlandı',
+      kaizen_no: kaizenNo.trim().toUpperCase(),
+      kaizen_leader: kaizenLeader.trim(),
+      department: department.trim(),
+      evaluator_username: currentUser.username,
+      evaluator_name: currentUser.full_name,
+      scores,
+      total_score: totalScore,
+      notes: notes.trim(),
+      evaluated_at: new Date().toISOString().slice(0, 10)
     };
 
-    try {
-      if (cloudMode) {
-        let { data, error } = await supabase.from('reservations').insert([payload]).select();
-        if (error) {
-          const { seats_used, ...fallbackPayload } = payload;
-          const retry = await supabase.from('reservations').insert([fallbackPayload]).select();
-          if (retry.error) throw retry.error;
-          data = [{ ...retry.data[0], seats_used: requested }];
-        }
-        setReservations((prev) => [...prev, data[0]]);
-      } else {
-        const localItem = { ...payload, id: `r-${Date.now()}` };
-        const updated = [...reservations, localItem];
-        setReservations(updated);
-        localStorage.setItem('filo_reservations', JSON.stringify(updated));
-      }
-      setResForm((prev) => ({ ...prev, route_note: '', seats: 1, passenger_names: [''] }));
-      showToast(`Rezervasyon kaydedildi (${capacity - requested} boş koltuk kaldı).`);
-    } catch (err) {
-      showToast('Kayıt hatası: ' + err.message, 'error');
+    const { error } = await supabase
+      .from('kaizen_evaluations')
+      .upsert(payload, { onConflict: 'kaizen_no,evaluator_username' });
+
+    setSavingForm(false);
+    if (error) {
+      alert('Kayıt sırasında hata oluştu: ' + error.message);
+      return;
     }
+
+    setFormMsg(`${payload.kaizen_no} numaralı Kaizen değerlendirmeniz (${totalScore} puan) başarıyla kaydedildi.`);
+    setKaizenNo('');
+    setKaizenLeader('');
+    setDepartment('');
+    setNotes('');
+    setScores(Object.fromEntries(CRITERIA.map(c => [c.id, 0])));
+    fetchAllData();
   };
 
-  const openJoinModal = (res) => {
-    const vehicle = vehicles.find((v) => v.id === res.vehicle_id);
-    const capacity = Number(vehicle?.capacity) || DEFAULT_CAPACITY;
-    const currentUsed = Number(res.seats_used) || 1;
-    if (currentUsed >= capacity) {
-      showToast('Bu seferde boş koltuk kalmadı.', 'error');
-      return;
-    }
-    if (members.length === 0) {
-      showToast('Önce Ekip sekmesinden personel ekleyin.', 'error');
-      return;
-    }
-    const availableMember =
-      members.find((m) => !hasDuplicateName(res.member_name, m.full_name))?.full_name || '';
-    setJoinTargetRes(res);
-    setJoinSelectedMember(availableMember);
-  };
-
-  const handleConfirmJoinSeat = async (e) => {
-    e.preventDefault();
-    if (!joinTargetRes) return;
-
-    const vehicle = vehicles.find((v) => v.id === joinTargetRes.vehicle_id);
-    const capacity = Number(vehicle?.capacity) || DEFAULT_CAPACITY;
-    const currentUsed = Number(joinTargetRes.seats_used) || 1;
-
-    if (currentUsed >= capacity) {
-      showToast('Bu seferde boş koltuk kalmadı.', 'error');
-      setJoinTargetRes(null);
-      return;
-    }
-
-    const driverName = (joinSelectedMember || '').trim();
-    if (!driverName) {
-      showToast('Lütfen ekip listesinden bir kişi seçin.', 'error');
-      return;
-    }
-
-    if (hasDuplicateName(joinTargetRes.member_name, driverName)) {
-      showToast(`${driverName} bu rezervasyonda zaten kayıtlı; aynı isim birden fazla kez yazılamaz.`, 'error');
-      return;
-    }
-
-    const newSeats = Math.min(capacity, currentUsed + 1);
-    const updatedNames = parseNamesList(joinTargetRes.member_name).concat(driverName).join(', ');
-
-    try {
-      if (cloudMode) {
-        let { error } = await supabase
-          .from('reservations')
-          .update({ member_name: updatedNames, seats_used: newSeats })
-          .eq('id', joinTargetRes.id);
-
-        if (error) {
-          const retry = await supabase
-            .from('reservations')
-            .update({ member_name: updatedNames })
-            .eq('id', joinTargetRes.id);
-          if (retry.error) throw retry.error;
-        }
-      }
-      const updated = reservations.map((item) =>
-        item.id === joinTargetRes.id ? { ...item, member_name: updatedNames, seats_used: newSeats } : item
-      );
-      setReservations(updated);
-      if (!cloudMode) localStorage.setItem('filo_reservations', JSON.stringify(updated));
-      setJoinTargetRes(null);
-      setJoinSelectedMember('');
-      showToast(`${driverName} boş koltuğa eklendi (${capacity - newSeats} boş koltuk kaldı).`);
-    } catch (err) {
-      showToast('Koltuğa katılım güncellenemedi: ' + (err?.message || JSON.stringify(err)), 'error');
-    }
-  };
-
-  const handleRemovePassenger = async (res, passengerNameToRemove) => {
-    if (!isAdmin) {
-      showToast('Yolcu silme yetkisi yalnızca Admin kullanıcılarına açıktır.', 'error');
-      return;
-    }
-
-    const remainingNames = parseNamesList(res.member_name).filter(
-      (name) => normalizeTr(name) !== normalizeTr(passengerNameToRemove)
-    );
-
-    if (remainingNames.length === 0) {
-      await handleDeleteReservation(res.id);
-      return;
-    }
-
-    const updatedNames = remainingNames.join(', ');
-    const newSeats = Math.max(1, remainingNames.length);
-
-    try {
-      if (cloudMode) {
-        let { error } = await supabase
-          .from('reservations')
-          .update({ member_name: updatedNames, seats_used: newSeats })
-          .eq('id', res.id);
-
-        if (error) {
-          const retry = await supabase
-            .from('reservations')
-            .update({ member_name: updatedNames })
-            .eq('id', res.id);
-          if (retry.error) throw retry.error;
-        }
-      }
-      const updated = reservations.map((item) =>
-        item.id === res.id ? { ...item, member_name: updatedNames, seats_used: newSeats } : item
-      );
-      setReservations(updated);
-      if (!cloudMode) localStorage.setItem('filo_reservations', JSON.stringify(updated));
-      showToast(`${passengerNameToRemove} rezervasyondan çıkarıldı.`);
-    } catch (err) {
-      showToast('Yolcu silinemedi: ' + (err?.message || JSON.stringify(err)), 'error');
-    }
-  };
-
-  const handleDeleteReservation = async (id) => {
-    if (!isAdmin) {
-      showToast('Rezervasyon silme yetkisi yalnızca Admin kullanıcılarına açıktır.', 'error');
-      return;
-    }
-    try {
-      if (cloudMode) {
-        const { error } = await supabase.from('reservations').delete().eq('id', id);
-        if (error) throw error;
-      }
-      const updated = reservations.filter((r) => r.id !== id);
-      setReservations(updated);
-      if (!cloudMode) localStorage.setItem('filo_reservations', JSON.stringify(updated));
-      showToast('Rezervasyon silindi.');
-    } catch (err) {
-      showToast('Rezervasyon silinemedi: ' + err.message, 'error');
-    }
-  };
-
-  const handleAddKmLog = async (e) => {
-    e.preventDefault();
-    const sKm = Number(kmForm.start_km);
-    const eKm = Number(kmForm.end_km);
-    const driverName = (kmForm.driver_name || currentUser?.full_name || '').trim();
-    if (!kmForm.vehicle_id || !driverName || eKm <= sKm) {
-      showToast('Sürücü adı girin ve dönüş KM değerini çıkış KM değerinden büyük yazın.', 'error');
-      return;
-    }
-
-    const logItem = {
-      vehicle_id: kmForm.vehicle_id,
-      driver_name: driverName,
-      start_km: sKm,
-      end_km: eKm,
-      route_note: kmForm.route_note.trim(),
-    };
-
-    try {
-      if (cloudMode) {
-        const { data, error } = await supabase.from('km_logs').insert([logItem]).select();
-        if (error) throw error;
-        await supabase.from('vehicles').update({ current_km: eKm }).eq('id', kmForm.vehicle_id);
-        setKmLogs((prev) => [data[0], ...prev]);
-      } else {
-        const localLog = {
-          ...logItem,
-          id: `k-${Date.now()}`,
-          distance_km: eKm - sKm,
-          created_at: new Date().toISOString(),
+  const aggregatedKaizens = useMemo(() => {
+    const map = {};
+    evaluations.forEach(ev => {
+      if (!map[ev.kaizen_no]) {
+        map[ev.kaizen_no] = {
+          kaizen_no: ev.kaizen_no,
+          kaizen_leader: ev.kaizen_leader,
+          department: ev.department || '-',
+          records: []
         };
-        const updatedLogs = [localLog, ...kmLogs];
-        setKmLogs(updatedLogs);
-        localStorage.setItem('filo_km_logs', JSON.stringify(updatedLogs));
       }
+      map[ev.kaizen_no].records.push(ev);
+    });
 
-      const updatedVehicles = vehicles.map((v) =>
-        v.id === kmForm.vehicle_id ? { ...v, current_km: eKm } : v
-      );
-      setVehicles(updatedVehicles);
-      if (!cloudMode) localStorage.setItem('filo_vehicles', JSON.stringify(updatedVehicles));
+    return Object.values(map)
+      .map(item => {
+        const sum = item.records.reduce((s, r) => s + Number(r.total_score), 0);
+        const avg = +(sum / item.records.length).toFixed(2);
+        return {
+          ...item,
+          count: item.records.length,
+          sum,
+          average: avg,
+          passed: avg >= 75
+        };
+      })
+      .filter(item => {
+        const matchesText =
+          item.kaizen_no.toLowerCase().includes(searchTerm.toLowerCase()) ||
+          item.kaizen_leader.toLowerCase().includes(searchTerm.toLowerCase()) ||
+          item.department.toLowerCase().includes(searchTerm.toLowerCase());
+        if (!matchesText) return false;
+        if (filterStatus === 'PASSED') return item.passed;
+        if (filterStatus === 'FAILED') return !item.passed;
+        return true;
+      })
+      .sort((a, b) => b.average - a.average);
+  }, [evaluations, searchTerm, filterStatus]);
 
-      setKmForm((prev) => ({ ...prev, start_km: String(eKm), end_km: '', route_note: '' }));
-      showToast(`${eKm - sKm} km yol kaydedildi ve araç kilometresi güncellendi.`);
-    } catch (err) {
-      showToast('KM kaydı hatası: ' + err.message, 'error');
-    }
+  const stats = useMemo(() => {
+    const allMap = new Set(evaluations.map(e => e.kaizen_no));
+    const passedCount = aggregatedKaizens.filter(k => k.passed).length;
+    return {
+      totalKaizens: allMap.size,
+      totalEvalCount: evaluations.length,
+      passedCount
+    };
+  }, [evaluations, aggregatedKaizens]);
+
+  const exportCSV = () => {
+    const headers = ['Kaizen No', 'Kaizen Lideri', 'Bölüm', 'Jüri Sayısı', 'Toplam Puan', 'Ortalama Puan', 'Sertifika Durumu', 'Jüri Detayları'];
+    const rows = aggregatedKaizens.map(k => [
+      k.kaizen_no,
+      k.kaizen_leader,
+      k.department,
+      k.count,
+      k.sum,
+      k.average.toString().replace('.', ','),
+      k.passed ? 'SERTİFİKA KAZANDI' : 'BARAJ ALTI (<75)',
+      k.records.map(r => `${r.evaluator_name}: ${r.total_score}`).join(' | ')
+    ]);
+
+    const csvContent = '\uFEFF' + [headers, ...rows].map(e => e.map(v => `"${v}"`).join(';')).join('\n');
+    const blob = new Blob([csvContent], { type: 'text/csv;charset=utf-8;' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `Kaizen_Ortalama_Raporu_${new Date().toISOString().slice(0, 10)}.csv`;
+    a.click();
   };
 
-  const handleAddMember = async (e) => {
+  const handleAddUser = async (e) => {
     e.preventDefault();
-    if (!newMember.full_name.trim()) return;
-    const roleVal = newMember.role === 'admin' ? 'admin' : 'member';
-    const item = {
-      full_name: newMember.full_name.trim(),
-      unit: newMember.unit.trim(),
-      role: roleVal,
-    };
-    if (cloudMode) {
-      let { data, error } = await supabase.from('team_members').insert([item]).select();
-      if (error) {
-        const { role, ...fallback } = item;
-        const retry = await supabase.from('team_members').insert([fallback]).select();
-        if (retry.error) {
-          showToast('Kişi eklenemedi: ' + retry.error.message, 'error');
-          return;
-        }
-        data = [{ ...retry.data[0], role: roleVal }];
-      }
-      if (data) setMembers((prev) => [...prev, data[0]]);
-    } else {
-      const updated = [...members, { ...item, id: `m-${Date.now()}` }];
-      setMembers(updated);
-      localStorage.setItem('filo_members', JSON.stringify(updated));
+    if (!newUser.username.trim() || !newUser.password.trim() || !newUser.full_name.trim()) return;
+    const { error } = await supabase.from('kaizen_users').insert([{
+      username: newUser.username.trim(),
+      password: newUser.password.trim(),
+      full_name: newUser.full_name.trim(),
+      department: newUser.department.trim(),
+      role: newUser.role
+    }]);
+    if (error) {
+      alert('Kullanıcı eklenemedi: ' + error.message);
+      return;
     }
-    setNewMember({ full_name: '', unit: '', role: 'member' });
-    showToast('Ekip üyesi eklendi.');
+    setNewUser({ username: '', password: '', full_name: '', department: '', role: 'juri' });
+    fetchAllData();
   };
 
   const handleBulkImport = async () => {
-    const names = bulkMembers
-      .split('\n')
-      .map((line) => line.replace(/^[-*•\d.)\s]+/, '').trim())
-      .filter(Boolean);
-    if (names.length === 0) return;
+    const lines = bulkText.split('\n').map(l => l.trim()).filter(Boolean);
+    if (!lines.length) return;
 
-    const rows = names.map((full_name) => ({ full_name, unit: 'Departman', role: 'member' }));
-    if (cloudMode) {
-      let { data, error } = await supabase.from('team_members').insert(rows).select();
-      if (error) {
-        const fallbackRows = names.map((full_name) => ({ full_name, unit: 'Departman' }));
-        const retry = await supabase.from('team_members').insert(fallbackRows).select();
-        if (!retry.error && retry.data) {
-          data = retry.data.map((r) => ({ ...r, role: 'member' }));
-        }
-      }
-      if (data) setMembers((prev) => [...prev, ...data]);
-    } else {
-      const updated = [...members, ...rows.map((r, i) => ({ ...r, id: `m-${Date.now()}-${i}` }))];
-      setMembers(updated);
-      localStorage.setItem('filo_members', JSON.stringify(updated));
+    const rows = lines.map(line => {
+      const parts = line.split(/[;,\t]+/).map(p => p.trim());
+      return {
+        username: parts[0],
+        password: parts[1] || '1234',
+        full_name: parts[2] || parts[0],
+        department: parts[3] || '',
+        role: parts[4] === 'admin' ? 'admin' : 'juri'
+      };
+    }).filter(r => r.username);
+
+    const { error } = await supabase.from('kaizen_users').upsert(rows, { onConflict: 'username' });
+    if (error) {
+      alert('Toplu yükleme hatası: ' + error.message);
+      return;
     }
-    setBulkMembers('');
-    showToast(`${names.length} kişi listeye eklendi.`);
+    setBulkText('');
+    alert(`${rows.length} kullanıcı başarıyla eklendi/güncellendi.`);
+    fetchAllData();
   };
 
-  const handleUpdateMember = async (memberObj) => {
-    const updatedName = window.prompt('Yeni Ad Soyad:', memberObj.full_name);
-    if (updatedName === null || !updatedName.trim()) return;
-    const updatedUnit = window.prompt('Yeni Birim / Görev:', memberObj.unit || '');
-    if (updatedUnit === null) return;
-    const roleChoice = window.prompt(
-      'Yetki (admin veya member yazın):',
-      memberObj.role === 'admin' ? 'admin' : 'member'
-    );
-    const cleanRole =
-      roleChoice !== null && roleChoice.trim().toLowerCase() === 'admin' ? 'admin' : 'member';
-
-    try {
-      const cleanName = updatedName.trim();
-      const cleanUnit = updatedUnit.trim();
-      if (cloudMode) {
-        const { error } = await supabase
-          .from('team_members')
-          .update({ full_name: cleanName, unit: cleanUnit, role: cleanRole })
-          .eq('id', memberObj.id);
-        if (error) {
-          const retry = await supabase
-            .from('team_members')
-            .update({ full_name: cleanName, unit: cleanUnit })
-            .eq('id', memberObj.id);
-          if (retry.error) throw retry.error;
-        }
-      }
-      const updated = members.map((m) =>
-        m.id === memberObj.id
-          ? { ...m, full_name: cleanName, unit: cleanUnit, role: cleanRole }
-          : m
-      );
-      setMembers(updated);
-      if (!cloudMode) localStorage.setItem('filo_members', JSON.stringify(updated));
-      if (currentUser?.id === memberObj.id) {
-        syncUserState({ ...currentUser, full_name: cleanName, unit: cleanUnit, role: cleanRole });
-      }
-      showToast('Ekip üyesi ve yetkisi güncellendi.');
-    } catch (err) {
-      showToast('Güncelleme hatası: ' + err.message, 'error');
-    }
-  };
-
-  const handleDeleteMember = async (id) => {
-    try {
-      if (cloudMode) {
-        const { error } = await supabase.from('team_members').delete().eq('id', id);
-        if (error) throw error;
-      }
-      const updated = members.filter((m) => m.id !== id);
-      setMembers(updated);
-      if (!cloudMode) localStorage.setItem('filo_members', JSON.stringify(updated));
-      if (currentUser?.id === id) {
-        syncUserState(null);
-      }
-      showToast('Ekip üyesi silindi.');
-    } catch (err) {
-      showToast('Silme hatası: ' + err.message, 'error');
-    }
-  };
-
-  const handleAddVehicle = async (e) => {
+  const handleUpdateUser = async (e) => {
     e.preventDefault();
-    if (!newVehicle.plate.trim() || !newVehicle.model.trim()) return;
-    const item = {
-      plate: newVehicle.plate.trim().toUpperCase(),
-      model: newVehicle.model.trim(),
-      current_km: Number(newVehicle.current_km) || 0,
-      capacity: Number(newVehicle.capacity) || 4,
-      status: 'Müsait',
-    };
-    if (cloudMode) {
-      let { data, error } = await supabase.from('vehicles').insert([item]).select();
-      if (error) {
-        const { capacity, ...fallback } = item;
-        const retry = await supabase.from('vehicles').insert([fallback]).select();
-        data = [{ ...retry.data[0], capacity: item.capacity }];
-      }
-      if (data) setVehicles((prev) => [...prev, data[0]]);
-    } else {
-      const updated = [...vehicles, { ...item, id: `v-${Date.now()}` }];
-      setVehicles(updated);
-      localStorage.setItem('filo_vehicles', JSON.stringify(updated));
+    const { error } = await supabase
+      .from('kaizen_users')
+      .update({
+        username: editingUser.username.trim(),
+        password: editingUser.password.trim(),
+        full_name: editingUser.full_name.trim(),
+        department: editingUser.department.trim(),
+        role: editingUser.role
+      })
+      .eq('id', editingUser.id);
+
+    if (error) {
+      alert('Güncelleme hatası: ' + error.message);
+      return;
     }
-    setNewVehicle({ plate: '', model: '', current_km: '', capacity: 4 });
-    showToast('Yeni araç eklendi.');
+    setEditingUser(null);
+    fetchAllData();
   };
 
-  const handleDeleteVehicle = async (id) => {
-    try {
-      if (cloudMode) {
-        const { error } = await supabase.from('vehicles').delete().eq('id', id);
-        if (error) throw error;
-      }
-      const updated = vehicles.filter((v) => v.id !== id);
-      setVehicles(updated);
-      if (!cloudMode) localStorage.setItem('filo_vehicles', JSON.stringify(updated));
-      showToast('Araç silindi.');
-    } catch (err) {
-      showToast('Araç silme hatası: ' + err.message, 'error');
+  const handleDeleteUser = async (id, username) => {
+    if (username === currentUser.username) {
+      alert('Kendi aktif admin hesabınızı silemezsiniz.');
+      return;
     }
+    if (!confirm(`${username} kullanıcısını silmek istediğinize emin misiniz?`)) return;
+    await supabase.from('kaizen_users').delete().eq('id', id);
+    fetchAllData();
   };
 
-  if (loading) {
+  const handleDeleteEvaluation = async (id) => {
+    if (!confirm('Bu değerlendirme kaydını silmek istediğinize emin misiniz?')) return;
+    await supabase.from('kaizen_evaluations').delete().eq('id', id);
+    fetchAllData();
+  };
+
+  // GİRİŞ EKRANI
+  if (!currentUser) {
     return (
-      <div className="min-h-screen bg-slate-50 flex items-center justify-center p-6">
-        <div className="text-center space-y-2">
-          <div className="w-10 h-10 border-4 border-indigo-600 border-t-transparent rounded-full animate-spin mx-auto" />
-          <p className="text-sm font-medium text-slate-600">Araç ve koltuk durumları yükleniyor...</p>
+      <div className="min-h-screen flex items-center justify-center p-4 bg-[#002B45] font-sans">
+        <div className="bg-white rounded-2xl shadow-2xl w-full max-w-md overflow-hidden">
+          <div className="bg-[#002B45] px-8 pt-8 pb-6 text-center border-b-4 border-[#45B4AA]">
+            <div className="w-16 h-16 rounded-2xl bg-[#45B4AA]/15 border border-[#45B4AA]/40 flex items-center justify-center mx-auto mb-4">
+              <Award className="w-9 h-9 text-[#45B4AA]" />
+            </div>
+            <h1 className="text-xl font-bold text-white tracking-wide">KAİZEN DEĞERLENDİRME</h1>
+            <p className="text-xs text-[#C4C7C8] mt-1">Kurumsal Jüri Puanlama & Sertifika Sistemi</p>
+          </div>
+
+          <form onSubmit={handleLogin} className="p-8 space-y-5">
+            <div>
+              <label className="block text-xs font-bold uppercase tracking-wider text-[#002B45] mb-1.5">
+                Kullanıcı Adı
+              </label>
+              <input
+                type="text"
+                required
+                value={loginUser}
+                onChange={e => setLoginUser(e.target.value)}
+                placeholder="Kullanıcı adınızı girin"
+                className="w-full border border-[#C4C7C8] rounded-lg px-3.5 py-2.5 text-sm text-[#002B45] focus:outline-none focus:border-[#45B4AA] focus:ring-2 focus:ring-[#45B4AA]/20 transition"
+              />
+            </div>
+            <div>
+              <label className="block text-xs font-bold uppercase tracking-wider text-[#002B45] mb-1.5">
+                Şifre
+              </label>
+              <input
+                type="password"
+                required
+                value={loginPass}
+                onChange={e => setLoginPass(e.target.value)}
+                placeholder="••••••"
+                className="w-full border border-[#C4C7C8] rounded-lg px-3.5 py-2.5 text-sm text-[#002B45] focus:outline-none focus:border-[#45B4AA] focus:ring-2 focus:ring-[#45B4AA]/20 transition"
+              />
+            </div>
+            {loginError && (
+              <div className="flex items-center gap-2 text-red-700 bg-red-50 border border-red-200 px-3 py-2 rounded-lg text-xs font-bold">
+                <AlertCircle className="w-4 h-4 shrink-0" />
+                <span>{loginError}</span>
+              </div>
+            )}
+            <button
+              type="submit"
+              disabled={loading}
+              className="w-full py-3 rounded-lg bg-[#45B4AA] hover:bg-[#3a9d94] text-white font-bold text-sm shadow-md transition cursor-pointer"
+            >
+              {loading ? 'Giriş Yapılıyor...' : 'Sisteme Giriş Yap'}
+            </button>
+          </form>
         </div>
       </div>
     );
   }
 
   return (
-    <div className="min-h-screen bg-slate-100 text-slate-800 pb-24">
-      <header className="bg-slate-900 text-white px-4 py-4 sticky top-0 z-20 shadow">
-        <div className="max-w-3xl mx-auto space-y-2.5">
-          <div className="flex items-center justify-between gap-2">
-            <div className="flex items-center gap-2.5 min-w-0">
-              <div className="bg-indigo-600 p-2 rounded-xl shrink-0">
-                <Car className="w-5 h-5 text-white" />
-              </div>
-              <div className="min-w-0">
-                <h1 className="font-bold text-base leading-tight truncate">Departman Araç & Koltuk Takip</h1>
-                <p className="text-xs text-slate-400 truncate">4 Kişilik Kapasite • Ortak Havuz</p>
-              </div>
+    <div className="min-h-screen flex flex-col bg-[#F1F4F6] font-sans text-[#002B45]">
+      {/* KURUMSAL ÜST BAR */}
+      <header className="bg-[#002B45] text-white shadow-lg print:hidden">
+        <div className="max-w-7xl mx-auto px-4 sm:px-6 py-4 flex flex-wrap items-center justify-between gap-4">
+          <div className="flex items-center gap-3.5">
+            <div className="p-2.5 rounded-xl bg-[#45B4AA]/20 border border-[#45B4AA]/40">
+              <Award className="w-7 h-7 text-[#45B4AA]" />
             </div>
-            <div className="flex items-center gap-2 shrink-0">
-              {isAdmin && (
-                <button
-                  type="button"
-                  onClick={openReportModal}
-                  className="inline-flex items-center gap-1 bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-semibold px-2.5 py-1.5 rounded-lg"
-                >
-                  <Download className="w-3.5 h-3.5" />
-                  <span>Rapor Al (.CSV)</span>
-                </button>
-              )}
-              <span
-                className={`text-xs px-2.5 py-1 rounded-full font-medium shrink-0 ${
-                  cloudMode ? 'bg-emerald-500/20 text-emerald-300' : 'bg-amber-500/20 text-amber-300'
-                }`}
-              >
-                {cloudMode ? '● Canlı Bulut' : '● Yerel Mod'}
-              </span>
+            <div>
+              <h1 className="font-bold text-lg tracking-wide text-white">KAİZEN DEĞERLENDİRME SİSTEMİ</h1>
+              <p className="text-xs text-[#C4C7C8]">Sürekli İyileştirme Kurulu • 75 Puan Sertifika Barajı</p>
             </div>
           </div>
 
-          <div className="flex items-center justify-between gap-2 bg-slate-800/90 rounded-xl px-3 py-2 text-xs">
-            {currentUser ? (
-              <>
-                <div className="flex items-center gap-2 flex-wrap">
-                  <UserCheck className="w-4 h-4 text-emerald-400 shrink-0" />
-                  <span className="font-semibold text-white">{currentUser.full_name}</span>
-                  {isAdmin ? (
-                    <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-amber-400/20 text-amber-300 font-semibold">
-                      <ShieldCheck className="w-3.5 h-3.5" />
-                      Admin
-                    </span>
-                  ) : (
-                    <span className="px-2 py-0.5 rounded-full bg-slate-700 text-slate-300">
-                      Standart Kullanıcı
-                    </span>
-                  )}
-                </div>
-                <button
-                  type="button"
-                  onClick={handleLogout}
-                  className="inline-flex items-center gap-1 text-slate-300 hover:text-white font-semibold shrink-0"
-                >
-                  <LogOut className="w-3.5 h-3.5" />
-                  Çıkış
-                </button>
-              </>
-            ) : (
-              <>
-                <span className="text-slate-300">Kullanıcı girişi yapılmadı</span>
-                <button
-                  type="button"
-                  onClick={() => setShowLoginBox((prev) => !prev)}
-                  className="inline-flex items-center gap-1 bg-indigo-600 hover:bg-indigo-500 text-white font-semibold px-2.5 py-1 rounded-lg shrink-0"
-                >
-                  <LogIn className="w-3.5 h-3.5" />
-                  Giriş Yap
-                </button>
-              </>
-            )}
-          </div>
-
-          {!currentUser && showLoginBox && (
-            <div className="bg-slate-800 border border-slate-700 rounded-xl p-3 space-y-2">
-              <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
-                <input
-                  type="text"
-                  placeholder="Ad Soyad"
-                  value={loginNameInput}
-                  onChange={(e) => setLoginNameInput(e.target.value)}
-                  onKeyDown={(e) => {
-                    if (e.key === 'Enter') {
-                      e.preventDefault();
-                      handleLogin();
-                    }
-                  }}
-                  className="rounded-lg bg-slate-900 border border-slate-700 px-3 py-1.5 text-xs text-white"
-                />
-                <input
-                  type="password"
-                  placeholder="Şifre"
-                  value={loginPasswordInput}
-                  onChange={(e) => setLoginPasswordInput(e.target.value)}
-                  onKeyDown={(e) => {
-                    if (e.key === 'Enter') {
-                      e.preventDefault();
-                      handleLogin();
-                    }
-                  }}
-                  className="rounded-lg bg-slate-900 border border-slate-700 px-3 py-1.5 text-xs text-white"
-                />
-                <button
-                  type="button"
-                  onClick={() => handleLogin()}
-                  className="bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-semibold px-3 py-1.5 rounded-lg"
-                >
-                  Girişi Onayla
-                </button>
+          <div className="flex items-center gap-4">
+            <div className="text-right">
+              <div className="text-sm font-bold text-white">{currentUser.full_name}</div>
+              <div className="text-xs font-bold text-[#45B4AA]">
+                {currentUser.role === 'admin' ? 'Sistem Yöneticisi (Admin)' : 'Değerlendirme Jürisi'}
               </div>
-              {members.length > 0 && (
-                <div className="flex items-center gap-1.5 flex-wrap pt-1">
-                  <span className="text-[11px] text-slate-400">Hızlı seç:</span>
-                  {members.map((m) => (
-                    <button
-                      key={m.id}
-                      type="button"
-                      onClick={() => setLoginNameInput(m.full_name)}
-                      className="text-[11px] bg-slate-700 hover:bg-slate-600 text-slate-100 px-2 py-0.5 rounded-md"
-                    >
-                      {m.full_name} {m.role === 'admin' ? '(Admin)' : ''}
-                    </button>
-                  ))}
-                </div>
-              )}
             </div>
+            <button
+              onClick={handleLogout}
+              className="flex items-center gap-1.5 px-3.5 py-2 rounded-lg text-xs font-bold bg-white/10 hover:bg-white/20 text-white border border-white/15 transition"
+            >
+              <LogOut className="w-4 h-4" /> Çıkış
+            </button>
+          </div>
+        </div>
+
+        {/* NAVİGASYON SEKMELERİ */}
+        <div className="max-w-7xl mx-auto px-4 sm:px-6 flex gap-2 border-t border-white/10 pt-2.5">
+          <button
+            onClick={() => setActiveTab('form')}
+            className={`flex items-center gap-2 px-5 py-2.5 text-xs font-bold rounded-t-xl transition ${
+              activeTab === 'form'
+                ? 'bg-[#F1F4F6] text-[#002B45] shadow-sm'
+                : 'text-[#C4C7C8] hover:text-white hover:bg-white/10'
+            }`}
+          >
+            <ClipboardCheck className="w-4 h-4 text-[#45B4AA]" /> Kaizen Değerlendir
+          </button>
+          <button
+            onClick={() => setActiveTab('report')}
+            className={`flex items-center gap-2 px-5 py-2.5 text-xs font-bold rounded-t-xl transition ${
+              activeTab === 'report'
+                ? 'bg-[#F1F4F6] text-[#002B45] shadow-sm'
+                : 'text-[#C4C7C8] hover:text-white hover:bg-white/10'
+            }`}
+          >
+            <BarChart3 className="w-4 h-4 text-[#45B4AA]" /> Ortalama & Sertifika Raporu ({aggregatedKaizens.length})
+          </button>
+          {currentUser.role === 'admin' && (
+            <button
+              onClick={() => setActiveTab('users')}
+              className={`flex items-center gap-2 px-5 py-2.5 text-xs font-bold rounded-t-xl transition ${
+                activeTab === 'users'
+                  ? 'bg-[#F1F4F6] text-[#002B45] shadow-sm'
+                  : 'text-[#C4C7C8] hover:text-white hover:bg-white/10'
+              }`}
+            >
+              <Users className="w-4 h-4 text-[#45B4AA]" /> Kullanıcı & Şifre Yönetimi ({users.length})
+            </button>
           )}
         </div>
       </header>
 
-      {toast && (
-        <div className="max-w-3xl mx-auto px-4 mt-3">
-          <div
-            className={`p-3 rounded-xl text-sm font-medium flex items-center gap-2 ${
-              toast.type === 'error'
-                ? 'bg-rose-100 text-rose-800 border border-rose-200'
-                : 'bg-emerald-100 text-emerald-800 border border-emerald-200'
-            }`}
-          >
-            <AlertCircle className="w-4 h-4 shrink-0" />
-            <span>{toast.msg}</span>
-          </div>
-        </div>
-      )}
+      {/* ANA İÇERİK */}
+      <main className="flex-1 max-w-7xl w-full mx-auto px-4 sm:px-6 py-6 print:p-0">
+        {/* 1. SEKME: KAİZEN DEĞERLENDİRME FORMU */}
+        {activeTab === 'form' && (
+          <form onSubmit={handleSaveEvaluation} className="space-y-6">
+            {/* ÜST BİLGİ & SABİT PUAN KARTI */}
+            <div className="bg-white rounded-2xl shadow-sm border border-[#C4C7C8]/60 p-6 sticky top-2 z-20">
+              <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4 pb-5 mb-5 border-b border-gray-100">
+                <div>
+                  <span className="text-[11px] font-bold uppercase tracking-wider text-[#45B4AA]">PUKÖ Değerlendirme Formu</span>
+                  <h2 className="text-lg font-bold text-[#002B45]">KAİZEN KİMLİK BİLGİLERİ</h2>
+                </div>
 
-      {showReportModal && isAdmin && (
-        <div className="fixed inset-0 bg-slate-950/60 z-30 flex items-center justify-center p-4">
-          <form
-            onSubmit={handleConfirmReportRangeCsv}
-            className="bg-white rounded-2xl p-5 max-w-sm w-full shadow-xl border border-slate-200 space-y-4"
-          >
-            <div className="flex items-center justify-between">
-              <h3 className="font-bold text-slate-900 text-sm">Rapor Tarih Aralığı Seçin</h3>
-              <button
-                type="button"
-                onClick={() => setShowReportModal(false)}
-                className="text-slate-400 hover:text-slate-700"
-              >
-                <X className="w-4 h-4" />
-              </button>
-            </div>
-
-            <div className="space-y-3">
-              <div>
-                <label className="text-xs font-medium text-slate-600">Başlangıç Tarihi</label>
-                <input
-                  type="date"
-                  value={reportRange.startDate}
-                  onChange={(e) => setReportRange((prev) => ({ ...prev, startDate: e.target.value }))}
-                  required
-                  className="w-full mt-1 rounded-xl border border-slate-200 bg-slate-50 px-3 py-2 text-sm"
-                />
+                {/* CANLI PUAN GÖSTERGESİ */}
+                <div className="flex items-center gap-4 bg-[#F1F4F6] px-5 py-3 rounded-xl border border-[#C4C7C8]/70">
+                  <div>
+                    <div className="text-[11px] font-bold text-gray-500">TOPLAM PUAN</div>
+                    <div className="flex items-baseline gap-1">
+                      <span className={`text-3xl font-bold ${totalScore >= 75 ? 'text-[#45B4AA]' : 'text-[#002B45]'}`}>
+                        {totalScore}
+                      </span>
+                      <span className="text-sm font-bold text-gray-400">/ 100</span>
+                    </div>
+                  </div>
+                  <div className="h-10 w-px bg-[#C4C7C8]"></div>
+                  <div className="min-w-[160px]">
+                    <div className="flex justify-between text-[11px] font-bold mb-1">
+                      <span>Sertifika Barajı: 75p</span>
+                      <span className={totalScore >= 75 ? 'text-[#45B4AA]' : 'text-gray-500'}>
+                        {totalScore >= 75 ? 'GEÇTİ' : `${75 - totalScore}p kaldı`}
+                      </span>
+                    </div>
+                    <div className="w-full bg-gray-200 rounded-full h-2.5 overflow-hidden">
+                      <div
+                        className="h-full transition-all duration-300"
+                        style={{
+                          width: `${Math.min(100, totalScore)}%`,
+                          backgroundColor: totalScore >= 75 ? '#45B4AA' : '#002B45'
+                        }}
+                      />
+                    </div>
+                  </div>
+                </div>
               </div>
 
-              <div>
-                <label className="text-xs font-medium text-slate-600">Bitiş Tarihi</label>
-                <input
-                  type="date"
-                  value={reportRange.endDate}
-                  min={reportRange.startDate}
-                  onChange={(e) => setReportRange((prev) => ({ ...prev, endDate: e.target.value }))}
-                  required
-                  className="w-full mt-1 rounded-xl border border-slate-200 bg-slate-50 px-3 py-2 text-sm"
-                />
+              {formMsg && (
+                <div className="mb-5 p-3.5 rounded-xl text-xs font-bold bg-[#45B4AA]/15 text-[#002B45] border border-[#45B4AA] flex items-center gap-2">
+                  <CheckCircle2 className="w-4 h-4 text-[#45B4AA] shrink-0" />
+                  <span>{formMsg}</span>
+                </div>
+              )}
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+                <div>
+                  <label className="block text-xs font-bold text-[#002B45] mb-1">Kaizen No *</label>
+                  <input
+                    type="text"
+                    required
+                    value={kaizenNo}
+                    onChange={e => setKaizenNo(e.target.value)}
+                    onBlur={handleKaizenNoBlur}
+                    placeholder="Örn: KZN-2026-01"
+                    className="w-full border border-[#C4C7C8] rounded-lg px-3 py-2 text-sm uppercase font-bold text-[#002B45] focus:outline-none focus:border-[#45B4AA]"
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs font-bold text-[#002B45] mb-1">Kaizen Lideri *</label>
+                  <input
+                    type="text"
+                    required
+                    value={kaizenLeader}
+                    onChange={e => setKaizenLeader(e.target.value)}
+                    placeholder="Ad Soyad"
+                    className="w-full border border-[#C4C7C8] rounded-lg px-3 py-2 text-sm text-[#002B45] focus:outline-none focus:border-[#45B4AA]"
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs font-bold text-[#002B45] mb-1">Bölüm / Fabrika</label>
+                  <input
+                    type="text"
+                    value={department}
+                    onChange={e => setDepartment(e.target.value)}
+                    placeholder="Örn: Montaj Hattı"
+                    className="w-full border border-[#C4C7C8] rounded-lg px-3 py-2 text-sm text-[#002B45] focus:outline-none focus:border-[#45B4AA]"
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs font-bold text-[#002B45] mb-1">Değerlendiren Jüri</label>
+                  <input
+                    type="text"
+                    disabled
+                    value={currentUser.full_name}
+                    className="w-full border border-[#C4C7C8] rounded-lg px-3 py-2 text-sm bg-gray-100 text-gray-600 font-bold"
+                  />
+                </div>
               </div>
             </div>
 
-            <div className="flex items-center gap-2">
-              <button
-                type="button"
-                onClick={() => setShowReportModal(false)}
-                className="flex-1 bg-slate-100 hover:bg-slate-200 text-slate-700 font-semibold py-2 rounded-xl text-xs"
-              >
-                İptal
-              </button>
+            {/* PUKÖ ADIMLARINA BÖLÜNMÜŞ 17 KRİTER */}
+            {PUKO_GROUPS.map(group => {
+              const groupCriteria = CRITERIA.filter(c => c.step === group.key);
+              const groupSum = groupCriteria.reduce((acc, c) => acc + (Number(scores[c.id]) || 0), 0);
+
+              return (
+                <div key={group.key} className="bg-white rounded-2xl shadow-sm border border-[#C4C7C8]/60 overflow-hidden">
+                  <div className="bg-[#002B45] px-6 py-3.5 flex items-center justify-between">
+                    <div className="flex items-center gap-2.5">
+                      <Layers className="w-4 h-4 text-[#45B4AA]" />
+                      <h3 className="text-sm font-bold text-white tracking-wide">{group.title}</h3>
+                    </div>
+                    <span className="text-xs font-bold px-3 py-1 rounded-full bg-[#45B4AA] text-white">
+                      Adım Puanı: {groupSum} / {group.max}p
+                    </span>
+                  </div>
+
+                  <div className="divide-y divide-gray-100">
+                    {groupCriteria.map(c => (
+                      <div key={c.id} className="p-4 sm:px-6 flex flex-col md:flex-row md:items-center justify-between gap-4 hover:bg-gray-50/80 transition">
+                        <div className="flex items-start gap-3 flex-1">
+                          <span className="w-7 h-7 rounded-lg bg-[#002B45]/10 text-[#002B45] font-bold text-xs flex items-center justify-center shrink-0 mt-0.5">
+                            {c.id}
+                          </span>
+                          <div>
+                            <p className="text-sm text-[#002B45] leading-snug">{c.text}</p>
+                            <span className="inline-block mt-1 text-[11px] font-bold text-gray-400">
+                              Maksimum: {c.max} Puan
+                            </span>
+                          </div>
+                        </div>
+
+                        <div className="flex items-center gap-2 shrink-0 self-end md:self-center">
+                          <button
+                            type="button"
+                            onClick={() => setScores(prev => ({ ...prev, [c.id]: 0 }))}
+                            className={`px-3 py-1.5 text-xs rounded-lg font-bold border transition ${
+                              scores[c.id] === 0
+                                ? 'bg-[#002B45] text-white border-[#002B45]'
+                                : 'bg-white text-gray-600 border-[#C4C7C8] hover:bg-gray-100'
+                            }`}
+                          >
+                            0
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => setScores(prev => ({ ...prev, [c.id]: c.max / 2 }))}
+                            className={`px-3 py-1.5 text-xs rounded-lg font-bold border transition ${
+                              scores[c.id] === c.max / 2
+                                ? 'bg-[#002B45] text-white border-[#002B45]'
+                                : 'bg-white text-gray-600 border-[#C4C7C8] hover:bg-gray-100'
+                            }`}
+                          >
+                            {c.max / 2}
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => setScores(prev => ({ ...prev, [c.id]: c.max }))}
+                            className={`px-3 py-1.5 text-xs rounded-lg font-bold border transition ${
+                              scores[c.id] === c.max
+                                ? 'bg-[#45B4AA] text-white border-[#45B4AA]'
+                                : 'bg-white text-gray-600 border-[#C4C7C8] hover:bg-gray-100'
+                            }`}
+                          >
+                            {c.max}
+                          </button>
+                          <input
+                            type="number"
+                            min="0"
+                            max={c.max}
+                            step="0.5"
+                            value={scores[c.id]}
+                            onChange={e => {
+                              const val = Math.min(c.max, Math.max(0, Number(e.target.value)));
+                              setScores(prev => ({ ...prev, [c.id]: val }));
+                            }}
+                            className="w-16 border border-[#C4C7C8] rounded-lg px-2 py-1.5 text-center font-bold text-sm text-[#002B45] focus:outline-none focus:border-[#45B4AA]"
+                          />
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              );
+            })}
+
+            {/* KAYDETME ALANI */}
+            <div className="bg-white rounded-2xl shadow-sm border border-[#C4C7C8]/60 p-5 flex flex-col sm:flex-row items-stretch sm:items-center justify-between gap-4">
+              <input
+                type="text"
+                value={notes}
+                onChange={e => setNotes(e.target.value)}
+                placeholder="Jüri görüşü / iyileştirme önerisi (isteğe bağlı)..."
+                className="flex-1 border border-[#C4C7C8] rounded-xl px-4 py-3 text-sm text-[#002B45] focus:outline-none focus:border-[#45B4AA]"
+              />
               <button
                 type="submit"
-                className="flex-1 bg-indigo-600 hover:bg-indigo-700 text-white font-semibold py-2 rounded-xl text-xs"
+                disabled={savingForm}
+                className="px-8 py-3.5 rounded-xl bg-[#45B4AA] hover:bg-[#3a9d94] text-white font-bold text-sm shadow-md transition flex items-center justify-center gap-2"
               >
-                .CSV İndir
+                <Check className="w-5 h-5" />
+                {savingForm ? 'Kaydediliyor...' : `Değerlendirmeyi Kaydet (${totalScore} Puan)`}
               </button>
             </div>
           </form>
-        </div>
-      )}
+        )}
 
-      {joinTargetRes && (
-        <div className="fixed inset-0 bg-slate-950/60 z-30 flex items-center justify-center p-4">
-          <form
-            onSubmit={handleConfirmJoinSeat}
-            className="bg-white rounded-2xl p-5 max-w-sm w-full shadow-xl border border-slate-200 space-y-4"
-          >
-            <div className="flex items-center justify-between">
-              <h3 className="font-bold text-slate-900 text-sm">Boş Koltuğa Yolcu Ekle</h3>
-              <button
-                type="button"
-                onClick={() => setJoinTargetRes(null)}
-                className="text-slate-400 hover:text-slate-700"
-              >
-                <X className="w-4 h-4" />
-              </button>
+        {/* 2. SEKME: ORTALAMA & SERTİFİKA RAPORU */}
+        {activeTab === 'report' && (
+          <div className="space-y-6">
+            {/* ÖZET İSTATİSTİK KARTLARI */}
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-4 print:hidden">
+              <div className="bg-white rounded-2xl p-5 border border-[#C4C7C8]/60 shadow-sm">
+                <div className="text-xs font-bold text-gray-500">DEĞERLENDİRİLEN KAİZEN</div>
+                <div className="text-3xl font-bold text-[#002B45] mt-1">{stats.totalKaizens}</div>
+              </div>
+              <div className="bg-white rounded-2xl p-5 border border-[#C4C7C8]/60 shadow-sm">
+                <div className="text-xs font-bold text-gray-500">SERTİFİKA KAZANAN (≥75p)</div>
+                <div className="text-3xl font-bold text-[#45B4AA] mt-1">{stats.passedCount}</div>
+              </div>
+              <div className="bg-white rounded-2xl p-5 border border-[#C4C7C8]/60 shadow-sm">
+                <div className="text-xs font-bold text-gray-500">TOPLAM JÜRİ PUANLAMASI</div>
+                <div className="text-3xl font-bold text-[#002B45] mt-1">{stats.totalEvalCount}</div>
+              </div>
             </div>
 
-            <div>
-              <label className="text-xs font-medium text-slate-600">Ekip Listesinden Kişi Seçin</label>
-              <select
-                value={joinSelectedMember}
-                onChange={(e) => setJoinSelectedMember(e.target.value)}
-                required
-                className="w-full mt-1 rounded-xl border border-slate-200 bg-slate-50 px-3 py-2 text-sm"
-              >
-                <option value="">Kişi seçiniz...</option>
-                {members.map((m) => (
-                  <option key={m.id} value={m.full_name}>
-                    {m.full_name} {m.unit ? `(${m.unit})` : ''}
-                  </option>
+            {/* ARAMA & FİLTRE ÇUBUĞU */}
+            <div className="bg-white rounded-2xl shadow-sm border border-[#C4C7C8]/60 p-4 flex flex-wrap items-center justify-between gap-3 print:hidden">
+              <div className="relative flex-1 min-w-[240px]">
+                <Search className="w-4 h-4 text-gray-400 absolute left-3.5 top-3" />
+                <input
+                  type="text"
+                  value={searchTerm}
+                  onChange={e => setSearchTerm(e.target.value)}
+                  placeholder="Kaizen No, Lider veya Bölüm ara..."
+                  className="w-full pl-10 pr-4 py-2 border border-[#C4C7C8] rounded-xl text-sm focus:outline-none focus:border-[#45B4AA]"
+                />
+              </div>
+
+              <div className="flex items-center gap-2">
+                {['ALL', 'PASSED', 'FAILED'].map(st => (
+                  <button
+                    key={st}
+                    onClick={() => setFilterStatus(st)}
+                    className={`px-3.5 py-2 rounded-xl text-xs font-bold transition ${
+                      filterStatus === st
+                        ? 'bg-[#002B45] text-white'
+                        : 'bg-gray-100 text-gray-600 hover:bg-gray-200'
+                    }`}
+                  >
+                    {st === 'ALL' ? 'Tümü' : st === 'PASSED' ? 'Sertifikalılar' : 'Baraj Altı'}
+                  </button>
                 ))}
-              </select>
+
+                <button
+                  onClick={exportCSV}
+                  className="flex items-center gap-2 px-4 py-2 rounded-xl bg-[#45B4AA] hover:bg-[#3a9d94] text-white text-xs font-bold shadow-sm transition"
+                >
+                  <Download className="w-4 h-4" /> Excel (CSV)
+                </button>
+              </div>
             </div>
 
-            <div className="flex items-center gap-2">
-              <button
-                type="button"
-                onClick={() => setJoinTargetRes(null)}
-                className="flex-1 bg-slate-100 hover:bg-slate-200 text-slate-700 font-semibold py-2 rounded-xl text-xs"
-              >
-                İptal
-              </button>
-              <button
-                type="submit"
-                className="flex-1 bg-emerald-600 hover:bg-emerald-700 text-white font-semibold py-2 rounded-xl text-xs"
-              >
-                Koltuğa Ekle
-              </button>
-            </div>
-          </form>
-        </div>
-      )}
+            {/* SERTİFİKA ÖNİZLEME MODALI */}
+            {certificateData && (
+              <div className="fixed inset-0 bg-black/60 flex items-center justify-center p-4 z-50 print:static print:bg-white print:p-0">
+                <div className="bg-white rounded-2xl max-w-3xl w-full p-8 border-8 border-[#002B45] relative shadow-2xl print:shadow-none print:w-full">
+                  <div className="flex justify-end gap-2 mb-4 print:hidden">
+                    <button
+                      onClick={() => window.print()}
+                      className="flex items-center gap-1.5 px-4 py-2 rounded-lg bg-[#45B4AA] text-white text-xs font-bold"
+                    >
+                      <Printer className="w-4 h-4" /> Yazdır / PDF Kaydet
+                    </button>
+                    <button
+                      onClick={() => setCertificateData(null)}
+                      className="p-2 rounded-lg bg-gray-200 hover:bg-gray-300"
+                    >
+                      <X className="w-4 h-4" />
+                    </button>
+                  </div>
 
-      <main className="max-w-3xl mx-auto p-4 space-y-5">
-        {activeTab === 'calendar' && (
-          <>
-            <div className="bg-white rounded-2xl p-4 shadow-sm border border-slate-200 flex items-center justify-between gap-3">
-              <div>
-                <label className="text-xs font-semibold text-slate-500 uppercase">Takvim Tarihi</label>
+                  <div className="border-4 border-[#45B4AA] p-8 text-center space-y-5">
+                    <Award className="w-16 h-16 mx-auto text-[#002B45]" />
+                    <h2 className="text-3xl font-bold tracking-widest text-[#002B45]">
+                      KAİZEN BAŞARI SERTİFİKASI
+                    </h2>
+                    <p className="text-sm text-gray-600 max-w-xl mx-auto leading-relaxed">
+                      Sürekli iyileştirme faaliyetleri kapsamında gerçekleştirilen aşağıdaki Kaizen çalışması,
+                      Değerlendirme Kurulu tarafından yapılan puanlama sonucunda <strong>75 puan</strong> barajını aşarak bu sertifikayı almaya hak kazanmıştır.
+                    </p>
+                    <div className="py-4 px-8 rounded-xl bg-[#F1F4F6] inline-block border border-[#C4C7C8]">
+                      <div className="text-xs font-bold text-gray-500">KAİZEN LİDERİ</div>
+                      <div className="text-2xl font-bold mt-1 text-[#002B45]">{certificateData.kaizen_leader}</div>
+                      <div className="text-sm font-bold mt-2 text-[#45B4AA]">
+                        Kaizen No: {certificateData.kaizen_no} • Bölüm: {certificateData.department}
+                      </div>
+                    </div>
+                    <div className="text-lg font-bold text-[#002B45]">
+                      Kurul Ortalama Puanı: {certificateData.average} / 100 ({certificateData.count} Jüri Değerlendirmesi)
+                    </div>
+                    <div className="pt-8 flex justify-around text-xs font-bold text-gray-600">
+                      <div className="border-t border-gray-400 w-44 pt-2">Yalın Üretim Yöneticisi</div>
+                      <div className="border-t border-gray-400 w-44 pt-2">Değerlendirme Kurulu</div>
+                    </div>
+                  </div>
+                </div>
+              </div>
+            )}
+
+            {/* KAİZEN LİSTESİ */}
+            <div className="space-y-4 print:hidden">
+              {aggregatedKaizens.map(item => (
+                <div
+                  key={item.kaizen_no}
+                  className={`bg-white rounded-2xl shadow-sm border border-[#C4C7C8]/60 p-5 border-l-8 ${
+                    item.passed ? 'border-l-[#45B4AA]' : 'border-l-[#C4C7C8]'
+                  }`}
+                >
+                  <div className="flex flex-wrap items-center justify-between gap-4">
+                    <div>
+                      <div className="flex flex-wrap items-center gap-2.5">
+                        <span className="text-lg font-bold text-[#002B45]">{item.kaizen_no}</span>
+                        <span className="text-xs px-2.5 py-1 rounded-lg bg-[#F1F4F6] font-bold text-[#002B45]">
+                          {item.department}
+                        </span>
+                        {item.passed ? (
+                          <span className="flex items-center gap-1 text-xs font-bold px-3 py-1 rounded-full bg-[#45B4AA] text-white">
+                            <CheckCircle2 className="w-3.5 h-3.5" /> SERTİFİKA KAZANDI
+                          </span>
+                        ) : (
+                          <span className="text-xs font-bold px-3 py-1 rounded-full bg-gray-200 text-gray-700">
+                            BARAJ ALTI (&lt;75)
+                          </span>
+                        )}
+                      </div>
+                      <div className="text-sm text-gray-600 mt-1.5">
+                        Kaizen Lideri: <strong className="text-[#002B45]">{item.kaizen_leader}</strong> • Değerlendiren Jüri: <strong>{item.count} Kişi</strong>
+                      </div>
+                    </div>
+
+                    <div className="flex items-center gap-5">
+                      <div className="text-right">
+                        <div className="text-xs text-gray-500">Toplam: {item.sum}p / {item.count}</div>
+                        <div className={`text-2xl font-bold ${item.passed ? 'text-[#45B4AA]' : 'text-[#002B45]'}`}>
+                          Ort: {item.average}
+                        </div>
+                      </div>
+
+                      {item.passed && (
+                        <button
+                          onClick={() => setCertificateData(item)}
+                          className="flex items-center gap-1.5 px-4 py-2.5 rounded-xl bg-[#002B45] hover:bg-[#003d61] text-white text-xs font-bold shadow-sm transition"
+                        >
+                          <Award className="w-4 h-4 text-[#45B4AA]" /> Sertifika Oluştur
+                        </button>
+                      )}
+                    </div>
+                  </div>
+
+                  {/* JÜRİ PUAN DETAYLARI */}
+                  <div className="mt-4 pt-3.5 border-t border-gray-100 flex flex-wrap gap-2">
+                    {item.records.map(rec => (
+                      <div key={rec.id} className="flex items-center gap-2 text-xs bg-[#F1F4F6] border border-[#C4C7C8]/60 rounded-lg px-3 py-1.5">
+                        <span className="font-bold text-gray-700">{rec.evaluator_name}:</span>
+                        <span className="font-bold text-[#002B45]">{rec.total_score}p</span>
+                        {rec.notes && <span className="text-gray-500 italic">({rec.notes})</span>}
+                        {currentUser.role === 'admin' && (
+                          <button onClick={() => handleDeleteEvaluation(rec.id)} className="text-red-500 hover:text-red-700 ml-1">
+                            <Trash2 className="w-3.5 h-3.5" />
+                          </button>
+                        )}
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              ))}
+              {aggregatedKaizens.length === 0 && (
+                <div className="bg-white rounded-2xl p-10 text-center text-sm text-gray-500 border border-[#C4C7C8]/60">
+                  Kriterlere uygun değerlendirme kaydı bulunamadı.
+                </div>
+              )}
+            </div>
+          </div>
+        )}
+
+        {/* 3. SEKME: KULLANICI & ŞİFRE YÖNETİMİ */}
+        {activeTab === 'users' && currentUser.role === 'admin' && (
+          <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
+            <div className="space-y-6">
+              <form onSubmit={handleAddUser} className="bg-white rounded-2xl shadow-sm border border-[#C4C7C8]/60 p-5 space-y-3.5">
+                <h3 className="font-bold text-sm flex items-center gap-2 text-[#002B45]">
+                  <UserPlus className="w-4 h-4 text-[#45B4AA]" /> Yeni Jüri / Kullanıcı Ekle
+                </h3>
                 <input
-                  type="date"
-                  value={selectedDate}
-                  onChange={(e) => setSelectedDate(e.target.value)}
-                  className="block mt-1 font-semibold text-slate-800 bg-slate-50 border border-slate-200 rounded-lg px-3 py-1.5 text-sm"
+                  type="text"
+                  required
+                  placeholder="Kullanıcı Adı (Örn: ahmet.yilmaz)"
+                  value={newUser.username}
+                  onChange={e => setNewUser({ ...newUser, username: e.target.value })}
+                  className="w-full border border-[#C4C7C8] rounded-lg px-3 py-2 text-xs"
                 />
-              </div>
-              <div className="text-right">
-                <span className="text-xs text-slate-500 block">Seçili Gün Sefer</span>
-                <span className="text-lg font-bold text-indigo-600">{dayReservations.length} Kayıt</span>
+                <input
+                  type="text"
+                  required
+                  placeholder="Şifre"
+                  value={newUser.password}
+                  onChange={e => setNewUser({ ...newUser, password: e.target.value })}
+                  className="w-full border border-[#C4C7C8] rounded-lg px-3 py-2 text-xs"
+                />
+                <input
+                  type="text"
+                  required
+                  placeholder="Ad Soyad"
+                  value={newUser.full_name}
+                  onChange={e => setNewUser({ ...newUser, full_name: e.target.value })}
+                  className="w-full border border-[#C4C7C8] rounded-lg px-3 py-2 text-xs"
+                />
+                <input
+                  type="text"
+                  placeholder="Bölüm / Birim"
+                  value={newUser.department}
+                  onChange={e => setNewUser({ ...newUser, department: e.target.value })}
+                  className="w-full border border-[#C4C7C8] rounded-lg px-3 py-2 text-xs"
+                />
+                <select
+                  value={newUser.role}
+                  onChange={e => setNewUser({ ...newUser, role: e.target.value })}
+                  className="w-full border border-[#C4C7C8] rounded-lg px-3 py-2 text-xs font-bold"
+                >
+                  <option value="juri">Değerlendirme Jürisi</option>
+                  <option value="admin">Yönetici (Admin)</option>
+                </select>
+                <button type="submit" className="w-full py-2.5 rounded-lg bg-[#002B45] hover:bg-[#003d61] text-white text-xs font-bold transition">
+                  Kullanıcıyı Kaydet
+                </button>
+              </form>
+
+              <div className="bg-white rounded-2xl shadow-sm border border-[#C4C7C8]/60 p-5 space-y-3">
+                <h3 className="font-bold text-sm flex items-center gap-2 text-[#002B45]">
+                  <Plus className="w-4 h-4 text-[#45B4AA]" /> Toplu Liste Yapıştır
+                </h3>
+                <p className="text-[11px] text-gray-500">
+                  Her satıra: <strong>kullanici_adi, sifre, Ad Soyad, Bölüm</strong> yazın (Excel'den kopyalayıp yapıştırabilirsiniz).
+                </p>
+                <textarea
+                  rows="5"
+                  value={bulkText}
+                  onChange={e => setBulkText(e.target.value)}
+                  placeholder={"ali.kaya, 1234, Ali Kaya, Kalite\nayse.demir, 5678, Ayşe Demir, Üretim"}
+                  className="w-full border border-[#C4C7C8] rounded-lg p-2.5 text-xs font-mono"
+                />
+                <button
+                  type="button"
+                  onClick={handleBulkImport}
+                  className="w-full py-2.5 rounded-lg bg-[#45B4AA] hover:bg-[#3a9d94] text-white text-xs font-bold transition"
+                >
+                  Listeyi Toplu Yükle / Güncelle
+                </button>
               </div>
             </div>
 
-            <div className="bg-white rounded-2xl p-4 shadow-sm border border-slate-200 space-y-2.5">
-              <div className="flex items-center justify-between gap-2">
-                <h2 className="font-bold text-slate-800 text-sm">
-                  Haftalık Araç Rezervasyon Durumu (Pazartesi – Cuma)
-                </h2>
-                <span className="text-[11px] text-slate-500">Güne tıklayarak seçin</span>
+            <div className="lg:col-span-2 bg-white rounded-2xl shadow-sm border border-[#C4C7C8]/60 overflow-hidden">
+              <div className="p-4 bg-[#002B45] flex items-center justify-between">
+                <h3 className="font-bold text-sm text-white flex items-center gap-2">
+                  <ShieldCheck className="w-4 h-4 text-[#45B4AA]" /> Kayıtlı Kullanıcılar ve Şifreler
+                </h3>
               </div>
+
+              {editingUser && (
+                <form onSubmit={handleUpdateUser} className="p-4 bg-[#45B4AA]/10 border-b border-[#45B4AA] grid grid-cols-1 md:grid-cols-5 gap-2 items-center">
+                  <input
+                    type="text"
+                    required
+                    value={editingUser.username}
+                    onChange={e => setEditingUser({ ...editingUser, username: e.target.value })}
+                    className="border border-[#C4C7C8] rounded-lg px-2.5 py-1.5 text-xs bg-white"
+                  />
+                  <input
+                    type="text"
+                    required
+                    value={editingUser.password}
+                    onChange={e => setEditingUser({ ...editingUser, password: e.target.value })}
+                    className="border border-[#C4C7C8] rounded-lg px-2.5 py-1.5 text-xs bg-white font-bold"
+                  />
+                  <input
+                    type="text"
+                    required
+                    value={editingUser.full_name}
+                    onChange={e => setEditingUser({ ...editingUser, full_name: e.target.value })}
+                    className="border border-[#C4C7C8] rounded-lg px-2.5 py-1.5 text-xs bg-white"
+                  />
+                  <select
+                    value={editingUser.role}
+                    onChange={e => setEditingUser({ ...editingUser, role: e.target.value })}
+                    className="border border-[#C4C7C8] rounded-lg px-2.5 py-1.5 text-xs bg-white"
+                  >
+                    <option value="juri">Jüri</option>
+                    <option value="admin">Admin</option>
+                  </select>
+                  <div className="flex gap-1.5">
+                    <button type="submit" className="flex-1 py-1.5 rounded-lg text-white text-xs font-bold bg-[#002B45]">Kaydet</button>
+                    <button type="button" onClick={() => setEditingUser(null)} className="px-2.5 py-1.5 rounded-lg bg-gray-200 text-xs font-bold">İptal</button>
+                  </div>
+                </form>
+              )}
+
               <div className="overflow-x-auto">
-                <table className="w-full text-xs border-collapse">
+                <table className="w-full text-left border-collapse text-xs">
                   <thead>
-                    <tr className="border-b border-slate-200 text-slate-600">
-                      <th className="text-left py-2 pr-2 font-bold">Araç</th>
-                      {weekdays.map((wd) => {
-                        const isSelected = wd.iso === selectedDate;
-                        return (
-                          <th key={wd.iso} className="text-center py-2 px-1.5 font-bold">
-                            <button
-                              type="button"
-                              onClick={() => setSelectedDate(wd.iso)}
-                              className={`w-full py-1 px-1.5 rounded-lg transition ${
-                                isSelected
-                                  ? 'bg-indigo-600 text-white'
-                                  : 'hover:bg-slate-100 text-slate-700'
-                              }`}
-                            >
-                              <div>{wd.label}</div>
-                              <div className={`text-[10px] ${isSelected ? 'text-indigo-100' : 'text-slate-400'}`}>
-                                {wd.shortDayMonth}
-                              </div>
-                            </button>
-                          </th>
-                        );
-                      })}
+                    <tr className="bg-[#F1F4F6] text-[#002B45] border-b border-[#C4C7C8]">
+                      <th className="p-3.5">Kullanıcı Adı</th>
+                      <th className="p-3.5">Şifre</th>
+                      <th className="p-3.5">Ad Soyad</th>
+                      <th className="p-3.5">Bölüm</th>
+                      <th className="p-3.5">Yetki</th>
+                      <th className="p-3.5 text-right">İşlem</th>
                     </tr>
                   </thead>
-                  <tbody className="divide-y divide-slate-100">
-                    {vehicles.map((v) => (
-                      <tr key={v.id}>
-                        <td className="py-2.5 pr-2 font-bold text-slate-800 whitespace-nowrap">
-                          <div>{v.plate}</div>
-                          <div className="text-[11px] font-normal text-slate-500">{v.model}</div>
+                  <tbody className="divide-y divide-gray-100">
+                    {users.map(u => (
+                      <tr key={u.id} className="hover:bg-gray-50">
+                        <td className="p-3.5 font-bold text-[#002B45]">{u.username}</td>
+                        <td className="p-3.5 font-mono font-bold text-[#45B4AA]">{u.password}</td>
+                        <td className="p-3.5">{u.full_name}</td>
+                        <td className="p-3.5 text-gray-500">{u.department || '-'}</td>
+                        <td className="p-3.5">
+                          <span className={`px-2.5 py-1 rounded-full font-bold ${u.role === 'admin' ? 'bg-[#002B45] text-white' : 'bg-gray-200 text-gray-700'}`}>
+                            {u.role === 'admin' ? 'Admin' : 'Jüri'}
+                          </span>
                         </td>
-                        {weekdays.map((wd) => {
-                          const count = reservations.filter(
-                            (r) => r.vehicle_id === v.id && extractDatePart(r.start_time) === wd.iso
-                          ).length;
-                          const hasRes = count > 0;
-                          return (
-                            <td key={`${v.id}-${wd.iso}`} className="py-2.5 px-1.5 text-center">
-                              <button
-                                type="button"
-                                onClick={() => setSelectedDate(wd.iso)}
-                                className={`inline-flex items-center justify-center px-2 py-1 rounded-md font-bold whitespace-nowrap ${
-                                  hasRes
-                                    ? 'bg-indigo-100 text-indigo-800 border border-indigo-200'
-                                    : 'bg-slate-100 text-slate-500'
-                                }`}
-                              >
-                                {hasRes ? `Var (${count})` : 'Yok'}
-                              </button>
-                            </td>
-                          );
-                        })}
+                        <td className="p-3.5 text-right space-x-3">
+                          <button
+                            onClick={() => setEditingUser(u)}
+                            className="text-[#002B45] hover:text-[#45B4AA] inline-flex items-center gap-1 font-bold"
+                          >
+                            <Edit3 className="w-3.5 h-3.5" /> Düzenle
+                          </button>
+                          <button
+                            onClick={() => handleDeleteUser(u.id, u.username)}
+                            className="text-red-600 hover:text-red-800 inline-flex items-center gap-1 font-bold"
+                          >
+                            <Trash2 className="w-3.5 h-3.5" /> Sil
+                          </button>
+                        </td>
                       </tr>
                     ))}
                   </tbody>
                 </table>
               </div>
             </div>
-
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-              {vehicles.map((v) => {
-                const cap = Number(v.capacity) || 4;
-                const vRes = dayReservations.filter((r) => r.vehicle_id === v.id);
-                const maxUsed = vRes.reduce((m, r) => Math.max(m, Number(r.seats_used) || 1), 0);
-                const freeSeats = Math.max(0, cap - maxUsed);
-
-                return (
-                  <div key={v.id} className="bg-white rounded-2xl p-4 shadow-sm border border-slate-200">
-                    <div className="flex items-center justify-between">
-                      <div>
-                        <span className="text-xs font-bold px-2 py-0.5 rounded bg-slate-100 text-slate-700">
-                          {v.plate}
-                        </span>
-                        <h3 className="font-bold text-slate-800 mt-1">{v.model}</h3>
-                      </div>
-                      <div className="text-right">
-                        <span className="text-xs text-slate-500 block">Kapasite: {cap} Kişi</span>
-                        <span
-                          className={`text-xs font-bold px-2.5 py-1 rounded-full inline-block mt-1 ${
-                            freeSeats > 0
-                              ? 'bg-emerald-100 text-emerald-700'
-                              : 'bg-rose-100 text-rose-700'
-                          }`}
-                        >
-                          {freeSeats > 0 ? `${freeSeats} Boş Koltuk` : 'Tam Dolu (0 Boş)'}
-                        </span>
-                      </div>
-                    </div>
-
-                    <div className="mt-3 pt-3 border-t border-slate-100 flex items-center justify-between">
-                      <div className="flex items-center gap-1.5">
-                        {Array.from({ length: cap }).map((_, idx) => {
-                          const isFilled = idx < maxUsed;
-                          return (
-                            <span
-                              key={idx}
-                              className={`w-7 h-7 rounded-lg text-xs font-bold flex items-center justify-center ${
-                                isFilled
-                                  ? 'bg-indigo-600 text-white'
-                                  : 'bg-emerald-50 text-emerald-700 border border-dashed border-emerald-400'
-                              }`}
-                            >
-                              {isFilled ? 'D' : 'B'}
-                            </span>
-                          );
-                        })}
-                      </div>
-                      <span className="text-xs text-slate-500">
-                        {maxUsed}/{cap} Dolu
-                      </span>
-                    </div>
-                  </div>
-                );
-              })}
-            </div>
-
-            <form
-              onSubmit={handleAddReservation}
-              className="bg-white rounded-2xl p-4 shadow-sm border border-slate-200 space-y-3"
-            >
-              <h2 className="font-bold text-slate-800 flex items-center gap-2 text-sm">
-                <Plus className="w-4 h-4 text-indigo-600" />
-                Yeni Araç / Koltuk Rezervasyonu
-              </h2>
-
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                <div>
-                  <label className="text-xs font-medium text-slate-600">Araç Seçimi</label>
-                  <select
-                    value={resForm.vehicle_id}
-                    onChange={(e) => setResForm({ ...resForm, vehicle_id: e.target.value })}
-                    className="w-full mt-1 rounded-xl border border-slate-200 bg-slate-50 px-3 py-2 text-sm"
-                  >
-                    {vehicles.map((v) => (
-                      <option key={v.id} value={v.id}>
-                        {v.plate} - {v.model} ({v.capacity || 4} Kişilik)
-                      </option>
-                    ))}
-                  </select>
-                </div>
-
-                <div>
-                  <label className="text-xs font-medium text-slate-600">Koltuk Sayısı (1–4)</label>
-                  <select
-                    value={resForm.seats}
-                    onChange={(e) => handleSeatCountChange(Number(e.target.value))}
-                    className="w-full mt-1 rounded-xl border border-slate-200 bg-slate-50 px-3 py-2 text-sm font-semibold"
-                  >
-                    {[1, 2, 3, 4].map((n) => (
-                      <option key={n} value={n}>
-                        {n} Kişi ({4 - n} Boş)
-                      </option>
-                    ))}
-                  </select>
-                </div>
-              </div>
-
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
-                {Array.from({ length: Number(resForm.seats) || 1 }).map((_, slotIdx) => (
-                  <div key={`slot-${slotIdx}`}>
-                    <label className="text-xs font-medium text-slate-600">
-                      {slotIdx + 1}. Yolcu (Ekip Listesinden Zorunlu)
-                    </label>
-                    <select
-                      value={resForm.passenger_names?.[slotIdx] || ''}
-                      onChange={(e) => handlePassengerSlotChange(slotIdx, e.target.value)}
-                      required
-                      className="w-full mt-1 rounded-xl border border-slate-200 bg-slate-50 px-3 py-2 text-sm"
-                    >
-                      <option value="">{slotIdx + 1}. kişiyi seçin...</option>
-                      {members.map((m) => (
-                        <option key={m.id} value={m.full_name}>
-                          {m.full_name}
-                        </option>
-                      ))}
-                    </select>
-                  </div>
-                ))}
-              </div>
-
-              <div className="grid grid-cols-2 gap-2.5">
-                <div>
-                  <label className="text-xs font-medium text-slate-600">Başlangıç</label>
-                  <input
-                    type="time"
-                    value={resForm.start_clock}
-                    onChange={(e) => setResForm({ ...resForm, start_clock: e.target.value })}
-                    className="w-full mt-1 rounded-xl border border-slate-200 bg-slate-50 px-2.5 py-2 text-sm"
-                  />
-                </div>
-                <div>
-                  <label className="text-xs font-medium text-slate-600">Dönüş</label>
-                  <input
-                    type="time"
-                    value={resForm.end_clock}
-                    onChange={(e) => setResForm({ ...resForm, end_clock: e.target.value })}
-                    className="w-full mt-1 rounded-xl border border-slate-200 bg-slate-50 px-2.5 py-2 text-sm"
-                  />
-                </div>
-              </div>
-
-              <input
-                type="text"
-                placeholder="Güzergah / Görev notu (örn: Kırıkkale Fabrika ziyareti)"
-                value={resForm.route_note}
-                onChange={(e) => setResForm({ ...resForm, route_note: e.target.value })}
-                className="w-full rounded-xl border border-slate-200 bg-slate-50 px-3 py-2 text-sm"
-              />
-
-              <button
-                type="submit"
-                className="w-full bg-indigo-600 hover:bg-indigo-700 text-white font-semibold py-2.5 rounded-xl text-sm transition"
-              >
-                Rezervasyonu Kaydet
-              </button>
-            </form>
-
-            <div className="space-y-2.5">
-              <h3 className="font-bold text-slate-700 text-sm px-1">
-                {selectedDate} Tarihli Rezervasyonlar ve Boş Koltuklar
-              </h3>
-              {dayReservations.length === 0 ? (
-                <div className="bg-white rounded-2xl p-6 text-center text-sm text-slate-500 border border-slate-200">
-                  Bu tarih için henüz rezervasyon yok. Tüm araçlarda 4 koltuk boş.
-                </div>
-              ) : (
-                dayReservations.map((r) => {
-                  const vehicle = vehicles.find((v) => v.id === r.vehicle_id);
-                  const cap = Number(vehicle?.capacity) || 4;
-                  const used = Number(r.seats_used) || 1;
-                  const empty = Math.max(0, cap - used);
-                  const startStr = extractClockPart(r.start_time) || (r.start_time || '').slice(11, 16);
-                  const endStr = extractClockPart(r.end_time) || (r.end_time || '').slice(11, 16);
-                  const passengerNames = parseNamesList(r.member_name);
-
-                  return (
-                    <div
-                      key={r.id}
-                      className="bg-white rounded-2xl p-4 shadow-sm border border-slate-200 space-y-3"
-                    >
-                      <div className="flex items-start justify-between gap-2">
-                        <div className="space-y-1.5">
-                          <div className="flex items-center gap-2 flex-wrap">
-                            <span className="font-bold text-sm text-slate-900">
-                              {vehicle?.plate || 'Araç'} ({vehicle?.model || ''})
-                            </span>
-                            <span className="text-xs font-semibold px-2 py-0.5 rounded-full bg-indigo-50 text-indigo-700">
-                              {startStr} – {endStr}
-                            </span>
-                          </div>
-                          <div className="flex items-center gap-1.5 flex-wrap">
-                            <span className="text-xs font-semibold text-slate-500">Yolcular:</span>
-                            {passengerNames.map((person, pIdx) => (
-                              <span
-                                key={`${r.id}-p-${pIdx}`}
-                                className="inline-flex items-center gap-1 text-xs font-semibold px-2.5 py-0.5 rounded-full bg-slate-100 text-slate-800 border border-slate-200"
-                              >
-                                <span>{person}</span>
-                                {isAdmin && (
-                                  <button
-                                    type="button"
-                                    onClick={() => handleRemovePassenger(r, person)}
-                                    className="text-rose-600 hover:text-rose-800 font-bold ml-0.5"
-                                    title={`${person} yolcusunu sil`}
-                                  >
-                                    ×
-                                  </button>
-                                )}
-                              </span>
-                            ))}
-                          </div>
-                          {r.route_note && (
-                            <p className="text-xs text-slate-500">{r.route_note}</p>
-                          )}
-                        </div>
-                        {isAdmin && (
-                          <button
-                            type="button"
-                            onClick={() => handleDeleteReservation(r.id)}
-                            className="text-slate-400 hover:text-rose-600 p-1"
-                            title="Rezervasyonu Sil (Admin)"
-                          >
-                            <Trash2 className="w-4 h-4" />
-                          </button>
-                        )}
-                      </div>
-
-                      <div className="bg-slate-50 rounded-xl p-2.5 flex items-center justify-between gap-2 flex-wrap">
-                        <div className="flex items-center gap-1.5 flex-wrap">
-                          {Array.from({ length: cap }).map((_, i) => (
-                            <span
-                              key={i}
-                              className={`px-2 py-0.5 rounded text-xs font-bold ${
-                                i < used
-                                  ? 'bg-slate-800 text-white'
-                                  : 'bg-emerald-100 text-emerald-800 border border-emerald-300'
-                              }`}
-                            >
-                              {i < used ? `Koltuk ${i + 1}: Dolu` : `Koltuk ${i + 1}: Boş`}
-                            </span>
-                          ))}
-                        </div>
-                        {empty > 0 ? (
-                          <button
-                            type="button"
-                            onClick={() => openJoinModal(r)}
-                            className="shrink-0 bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold px-3 py-1.5 rounded-lg"
-                          >
-                            + Boş Koltuğa Katıl ({empty})
-                          </button>
-                        ) : (
-                          <span className="text-xs font-bold text-rose-600">Araç Dolu</span>
-                        )}
-                      </div>
-                    </div>
-                  );
-                })
-              )}
-            </div>
-          </>
-        )}
-
-        {activeTab === 'km' && (
-          <div className="space-y-4">
-            <form
-              onSubmit={handleAddKmLog}
-              className="bg-white rounded-2xl p-4 shadow-sm border border-slate-200 space-y-3"
-            >
-              <h2 className="font-bold text-slate-800 text-sm flex items-center gap-2">
-                <Gauge className="w-4 h-4 text-indigo-600" />
-                Seyahat Sonu Gidiş-Geliş KM Kaydı
-              </h2>
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                <select
-                  value={kmForm.vehicle_id}
-                  onChange={(e) => {
-                    const v = vehicles.find((item) => item.id === e.target.value);
-                    setKmForm({
-                      ...kmForm,
-                      vehicle_id: e.target.value,
-                      start_km: String(v?.current_km || 0),
-                    });
-                  }}
-                  className="rounded-xl border border-slate-200 bg-slate-50 px-3 py-2 text-sm"
-                >
-                  {vehicles.map((v) => (
-                    <option key={v.id} value={v.id}>
-                      {v.plate} (Güncel: {v.current_km} km)
-                    </option>
-                  ))}
-                </select>
-                <input
-                  type="text"
-                  placeholder="Sürücü Ad Soyad"
-                  value={kmForm.driver_name}
-                  onChange={(e) => setKmForm({ ...kmForm, driver_name: e.target.value })}
-                  className="rounded-xl border border-slate-200 bg-slate-50 px-3 py-2 text-sm"
-                />
-              </div>
-              <div className="grid grid-cols-2 gap-3">
-                <input
-                  type="number"
-                  placeholder="Çıkış KM"
-                  value={kmForm.start_km}
-                  onChange={(e) => setKmForm({ ...kmForm, start_km: e.target.value })}
-                  className="rounded-xl border border-slate-200 bg-slate-50 px-3 py-2 text-sm"
-                />
-                <input
-                  type="number"
-                  placeholder="Dönüş KM"
-                  value={kmForm.end_km}
-                  onChange={(e) => setKmForm({ ...kmForm, end_km: e.target.value })}
-                  className="rounded-xl border border-slate-200 bg-slate-50 px-3 py-2 text-sm"
-                />
-              </div>
-              <input
-                type="text"
-                placeholder="Güzergah açıklaması"
-                value={kmForm.route_note}
-                onChange={(e) => setKmForm({ ...kmForm, route_note: e.target.value })}
-                className="w-full rounded-xl border border-slate-200 bg-slate-50 px-3 py-2 text-sm"
-              />
-              <button
-                type="submit"
-                className="w-full bg-indigo-600 text-white font-semibold py-2.5 rounded-xl text-sm"
-              >
-                KM Kaydını Tamamla
-              </button>
-            </form>
-
-            <div className="space-y-2">
-              {kmLogs.map((log) => {
-                const v = vehicles.find((item) => item.id === log.vehicle_id);
-                const dist = log.distance_km ?? log.end_km - log.start_km;
-                return (
-                  <div
-                    key={log.id}
-                    className="bg-white rounded-xl p-3.5 border border-slate-200 flex items-center justify-between"
-                  >
-                    <div>
-                      <p className="font-bold text-sm text-slate-800">
-                        {v?.plate || 'Araç'} • {log.driver_name}
-                      </p>
-                      <p className="text-xs text-slate-500">
-                        {log.start_km} km → {log.end_km} km {log.route_note ? `(${log.route_note})` : ''}
-                      </p>
-                    </div>
-                    <span className="font-bold text-sm text-indigo-600">+{dist} km</span>
-                  </div>
-                );
-              })}
-            </div>
-          </div>
-        )}
-
-        {activeTab === 'team' && (
-          <div className="space-y-4">
-            <form
-              onSubmit={handleAddMember}
-              className="bg-white rounded-2xl p-4 shadow-sm border border-slate-200 space-y-3"
-            >
-              <h2 className="font-bold text-sm text-slate-800">Personel Ekle (Sınırsız Liste)</h2>
-              <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
-                <input
-                  type="text"
-                  placeholder="Ad Soyad"
-                  value={newMember.full_name}
-                  onChange={(e) => setNewMember({ ...newMember, full_name: e.target.value })}
-                  className="rounded-xl border border-slate-200 bg-slate-50 px-3 py-2 text-sm"
-                />
-                <input
-                  type="text"
-                  placeholder="Birim / Görev"
-                  value={newMember.unit}
-                  onChange={(e) => setNewMember({ ...newMember, unit: e.target.value })}
-                  className="rounded-xl border border-slate-200 bg-slate-50 px-3 py-2 text-sm"
-                />
-                <select
-                  value={newMember.role}
-                  onChange={(e) => setNewMember({ ...newMember, role: e.target.value })}
-                  className="rounded-xl border border-slate-200 bg-slate-50 px-3 py-2 text-sm"
-                >
-                  <option value="member">Standart Kullanıcı</option>
-                  <option value="admin">Admin (Rezervasyon Silebilir)</option>
-                </select>
-              </div>
-              <button
-                type="submit"
-                className="w-full bg-indigo-600 text-white font-semibold py-2 rounded-xl text-sm"
-              >
-                Kişiyi Listeye Ekle
-              </button>
-            </form>
-
-            <div className="bg-white rounded-2xl p-4 shadow-sm border border-slate-200 space-y-2.5">
-              <h3 className="font-bold text-sm text-slate-800">WhatsApp Listesinden Toplu Yapıştır</h3>
-              <textarea
-                rows={4}
-                placeholder="Her satıra bir isim yapıştırın..."
-                value={bulkMembers}
-                onChange={(e) => setBulkMembers(e.target.value)}
-                className="w-full rounded-xl border border-slate-200 bg-slate-50 p-3 text-sm"
-              />
-              <button
-                type="button"
-                onClick={handleBulkImport}
-                className="w-full bg-slate-800 text-white font-semibold py-2 rounded-xl text-sm"
-              >
-                Toplu İçe Aktar ({members.length} Kayıtlı Kişi)
-              </button>
-            </div>
-
-            <div className="bg-white rounded-2xl divide-y divide-slate-100 border border-slate-200">
-              {members.map((m) => (
-                <div key={m.id} className="px-4 py-2.5 flex items-center justify-between gap-2 text-sm">
-                  <div className="flex items-center gap-2 flex-wrap">
-                    <span className="font-medium text-slate-800">{m.full_name}</span>
-                    <span className="text-xs text-slate-500">({m.unit || 'Ekip'})</span>
-                    {m.role === 'admin' && (
-                      <span className="text-[11px] font-bold px-2 py-0.5 rounded-full bg-amber-100 text-amber-800">
-                        Admin
-                      </span>
-                    )}
-                  </div>
-                  <div className="flex items-center gap-2">
-                    <button
-                      type="button"
-                      onClick={() => handleUpdateMember(m)}
-                      className="text-xs font-semibold text-indigo-600 hover:text-indigo-800 px-2 py-1 rounded"
-                    >
-                      Düzenle
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => handleDeleteMember(m.id)}
-                      className="text-slate-400 hover:text-rose-600 p-1 rounded"
-                      title="Kişiyi Sil"
-                    >
-                      <Trash2 className="w-4 h-4" />
-                    </button>
-                  </div>
-                </div>
-              ))}
-            </div>
-          </div>
-        )}
-
-        {activeTab === 'vehicles' && (
-          <div className="space-y-4">
-            <form
-              onSubmit={handleAddVehicle}
-              className="bg-white rounded-2xl p-4 shadow-sm border border-slate-200 space-y-3"
-            >
-              <h2 className="font-bold text-sm text-slate-800">Yeni Şirket Aracı Ekle</h2>
-              <div className="grid grid-cols-2 gap-2.5">
-                <input
-                  type="text"
-                  placeholder="Plaka (06 ABC 123)"
-                  value={newVehicle.plate}
-                  onChange={(e) => setNewVehicle({ ...newVehicle, plate: e.target.value })}
-                  className="rounded-xl border border-slate-200 bg-slate-50 px-3 py-2 text-sm"
-                />
-                <input
-                  type="text"
-                  placeholder="Marka / Model"
-                  value={newVehicle.model}
-                  onChange={(e) => setNewVehicle({ ...newVehicle, model: e.target.value })}
-                  className="rounded-xl border border-slate-200 bg-slate-50 px-3 py-2 text-sm"
-                />
-                <input
-                  type="number"
-                  placeholder="Güncel KM"
-                  value={newVehicle.current_km}
-                  onChange={(e) => setNewVehicle({ ...newVehicle, current_km: e.target.value })}
-                  className="rounded-xl border border-slate-200 bg-slate-50 px-3 py-2 text-sm"
-                />
-                <input
-                  type="number"
-                  min={1}
-                  max={16}
-                  value={newVehicle.capacity}
-                  onChange={(e) => setNewVehicle({ ...newVehicle, capacity: Number(e.target.value) })}
-                  className="rounded-xl border border-slate-200 bg-slate-50 px-3 py-2 text-sm"
-                />
-              </div>
-              <button
-                type="submit"
-                className="w-full bg-indigo-600 text-white font-semibold py-2 rounded-xl text-sm"
-              >
-                Aracı Kaydet (Varsayılan 4 Kişilik)
-              </button>
-            </form>
-
-            <div className="space-y-2.5">
-              {vehicles.map((v) => (
-                <div
-                  key={v.id}
-                  className="bg-white rounded-2xl p-4 border border-slate-200 flex items-center justify-between gap-3"
-                >
-                  <div>
-                    <h3 className="font-bold text-slate-900">
-                      {v.plate} – {v.model}
-                    </h3>
-                    <p className="text-xs text-slate-500">
-                      Güncel KM: {v.current_km} km • Kapasite: {v.capacity || 4} Kişi
-                    </p>
-                  </div>
-                  <div className="flex items-center gap-2">
-                    <span className="text-xs font-bold px-2.5 py-1 rounded-full bg-indigo-50 text-indigo-700">
-                      {v.capacity || 4} Koltuk
-                    </span>
-                    <button
-                      type="button"
-                      onClick={() => handleDeleteVehicle(v.id)}
-                      className="text-slate-400 hover:text-rose-600 p-1.5 rounded-lg"
-                      title="Aracı Sil"
-                    >
-                      <Trash2 className="w-4 h-4" />
-                    </button>
-                  </div>
-                </div>
-              ))}
-            </div>
           </div>
         )}
       </main>
-
-      <nav className="fixed bottom-0 inset-x-0 bg-white border-t border-slate-200 px-2 py-2 z-20">
-        <div className="max-w-3xl mx-auto grid grid-cols-4 gap-1">
-          {[
-            { id: 'calendar', label: 'Takvim & Koltuk', icon: Calendar },
-            { id: 'km', label: 'KM Takip', icon: Gauge },
-            { id: 'team', label: `Ekip (${members.length})`, icon: Users },
-            { id: 'vehicles', label: `Araçlar (${vehicles.length})`, icon: Car },
-          ].map((tab) => {
-            const Icon = tab.icon;
-            const active = activeTab === tab.id;
-            return (
-              <button
-                key={tab.id}
-                onClick={() => setActiveTab(tab.id)}
-                className={`flex flex-col items-center py-1.5 rounded-xl text-xs font-semibold ${
-                  active ? 'text-indigo-600 bg-indigo-50' : 'text-slate-500'
-                }`}
-              >
-                <Icon className="w-4 h-4 mb-0.5" />
-                <span>{tab.label}</span>
-              </button>
-            );
-          })}
-        </div>
-      </nav>
     </div>
   );
 }
